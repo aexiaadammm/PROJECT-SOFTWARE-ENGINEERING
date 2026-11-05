@@ -1,6 +1,12 @@
-   .idea/
-   *.iml
-   out/
-   target/
-   build/
-   .gradle/
+.idea/
+*.iml
+out/
+target/
+build/
+.gradle/
+planuri/
+plans/
+*.dwg
+*.dxf
+*.exe
+*.msi
