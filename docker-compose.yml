@@ -1,0 +1,25 @@
+# PostgreSQL pentru FireEvac.  Pornire (din rădăcina proiectului):  docker compose up -d
+# Dacă portul 5432 e deja ocupat pe calculator (alt PostgreSQL instalat local), alege alt port:
+#   PowerShell:  $env:FIREEVAC_DB_PORT=5433; docker compose up -d
+# și pornește backend-ul cu aceeași variabilă (vezi backend/src/main/resources/application.properties).
+services:
+  db:
+    image: postgres:16
+    container_name: fireevac-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: fireevac
+      POSTGRES_USER: fireevac
+      POSTGRES_PASSWORD: fireevac
+    ports:
+      - "${FIREEVAC_DB_PORT:-5432}:5432"
+    volumes:
+      - fireevac-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fireevac -d fireevac"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  fireevac-pgdata:
