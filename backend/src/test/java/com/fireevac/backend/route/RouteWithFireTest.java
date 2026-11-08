@@ -52,6 +52,55 @@ class RouteWithFireTest {
 	}
 
 	@Test
+	void roomAreasCoverEachRoomWithoutOverlap() {
+		Map<Long, List<double[]>> areas = rooms.areas();
+
+		assertThat(areas).containsOnlyKeys(A, M, B, HV, HE, C);
+		assertThat(inside(areas.get(HV), new Pt(1, 5))).isTrue();
+		assertThat(inside(areas.get(HV), new Pt(7, 5))).isFalse();
+		assertThat(inside(areas.get(HE), new Pt(7, 5))).isTrue();
+		assertThat(inside(areas.get(M), new Pt(12, 9))).isTrue();
+		// Camera A: 6 × 4 m minus banda de lângă pereți → între 15 și 24 m².
+		assertThat(area(areas.get(A))).isBetween(15.0, 24.0);
+		// Celulele sunt unite: puține dreptunghiuri, nu câte unul pe celulă.
+		assertThat(areas.get(A).size()).isLessThan(10);
+		double total = areas.values().stream().mapToDouble(RouteWithFireTest::area).sum();
+		assertThat(total).isLessThanOrEqualTo(200.0);
+		for (var e : areas.entrySet()) {
+			for (double[] r : e.getValue()) {
+				Pt center = new Pt(r[0] + r[2] / 2, r[1] + r[3] / 2);
+				assertThat(rooms.roomAt(center)).as("centrul dreptunghiului %s", center).isEqualTo(e.getKey());
+			}
+		}
+	}
+
+	@Test
+	void roomWithAnUndrawnOpeningDoesNotSpillOutside() {
+		// Clădire 10 × 10 cu o singură cameră; peretele din est are un gol (fără ușă) spre curtea de 10 × 10 din
+		// dreapta, care e tot în conturul planului.
+		FloorGeometry g = new FloorGeometry(20, 10,
+				List.of(FloorGeometry.Segment.of(0, 0, 10, 0), FloorGeometry.Segment.of(0, 10, 10, 10),
+						FloorGeometry.Segment.of(0, 0, 0, 10), FloorGeometry.Segment.of(10, 0, 10, 4),
+						FloorGeometry.Segment.of(10, 6, 10, 10)),
+				List.of(), List.of(), List.of(new FloorGeometry.Place(1, "SALA", new Pt(5, 5))), List.of());
+		RoomMap map = RoomMap.build(g, NavGraph.build(g));
+
+		assertThat(map.roomAt(new Pt(1, 1))).isEqualTo(1L);
+		assertThat(map.roomAt(new Pt(9, 9))).isEqualTo(1L);
+		assertThat(map.roomAt(new Pt(14, 5))).isNull();
+		assertThat(map.roomAt(new Pt(18, 1))).isNull();
+	}
+
+	private static boolean inside(List<double[]> rects, Pt p) {
+		return rects.stream()
+			.anyMatch(r -> p.x() >= r[0] && p.x() <= r[0] + r[2] && p.y() >= r[1] && p.y() <= r[1] + r[3]);
+	}
+
+	private static double area(List<double[]> rects) {
+		return rects.stream().mapToDouble(r -> r[2] * r[3]).sum();
+	}
+
+	@Test
 	void withoutFireTheNearestExitIsWest() {
 		Route r = RouteFinder.fromRoom(graph, M, List.of(), rooms.hazards(Map.of()));
 

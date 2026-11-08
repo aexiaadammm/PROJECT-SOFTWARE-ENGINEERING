@@ -1,12 +1,18 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   errorMessage,
   fetchBuilding,
+  fetchFireState,
   fetchFloor,
+  fetchRoomAreas,
   fetchRoute,
+  resetFire,
+  startFire,
+  stopFire,
   type Building,
   type EvacRoute,
+  type FireState,
   type FloorPlan,
   type FloorSummary,
   type Point,
@@ -14,6 +20,66 @@ import {
   type RouteStart,
 } from '../api';
 import FloorPlanPreview from '../components/FloorPlanPreview';
+import { subscribeFloor, type SocketStatus } from '../fireSocket';
+import {
+  blockedOnOldRoute,
+  fireKey,
+  indexAreas,
+  isFireState,
+  nearestFire,
+  routeChanged,
+  type AreaIndex,
+} from '../fireGeo';
+
+/** Cât stă ruta veche pe plan (estompându-se) după ce focul a schimbat drumul. */
+export const OLD_ROUTE_MS = 2500;
+/** Câte evenimente de la detectoare se arată în panoul de simulare. */
+const EVENT_LOG_SIZE = 6;
+
+/** Alerta mare de deasupra planului, când focul schimbă drumul. */
+interface RouteAlert {
+  kind: 'danger' | 'info';
+  title: string;
+  detail: string;
+}
+
+const names = (list: string[]) => list.join(', ');
+
+/** Evenimentele noi primele, fără dubluri (aceeași stare vine și din răspunsul REST, și pe WebSocket). */
+function addEvents(cur: FireState['new_events'], incoming: FireState['new_events']) {
+  const seen = new Set(cur.map((e) => e.id));
+  return [...incoming.filter((e) => !seen.has(e.id)).reverse(), ...cur].slice(0, EVENT_LOG_SIZE);
+}
+
+const STATE_LABEL = { SMOKE: 'fum', HEAT: 'căldură', FIRE: 'foc' } as const;
+
+function formatTime(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleTimeString('ro-RO', { hour12: false });
+}
+
+/** Textul alertei când ruta s-a schimbat din cauza focului (sau a resetării simulării). */
+export function changedRouteAlert(old: EvacRoute, next: EvacRoute, fire: FireState | null, areas: AreaIndex): RouteAlert {
+  const detail = `Noua rută: ${next.exit.label} — ${Math.round(next.length_m)} m. Urmează linia verde.`;
+  const anyFire = (fire?.rooms ?? []).some((r) => r.state !== 'CLEAR');
+  if (!anyFire) {
+    return { kind: 'info', title: 'Drum actualizat — simularea a fost oprită și resetată', detail };
+  }
+  const blocked = blockedOnOldRoute(old, fire, areas);
+  if (blocked.names.length > 0 && blocked.level === 'FIRE') {
+    return { kind: 'danger', title: `Drum schimbat — focul a blocat ${names(blocked.names)}`, detail };
+  }
+  if (blocked.names.length > 0) {
+    return { kind: 'danger', title: `Drum schimbat — fum pe drumul vechi (${names(blocked.names)})`, detail };
+  }
+  return { kind: 'danger', title: `Drum schimbat — focul a blocat drumul spre ${old.exit.label}`, detail };
+}
+
+function lostRouteAlert(old: EvacRoute, fire: FireState | null, areas: AreaIndex, message: string): RouteAlert {
+  const blocked = blockedOnOldRoute(old, fire, areas);
+  const what = blocked.names.length > 0 ? names(blocked.names) : `drumul spre ${old.exit.label}`;
+  return { kind: 'danger', title: `Nu mai există drum sigur — focul a blocat ${what}`, detail: message };
+}
 
 /** Punctul de plecare ales: camera (din listă sau click lângă etichetă) sau un punct oarecare. */
 interface Pick {
@@ -58,6 +124,14 @@ export default function BuildingPage() {
   const [route, setRoute] = useState<EvacRoute | null>(null);
   const [routeError, setRouteError] = useState<string | null>(null);
   const [routeLoading, setRouteLoading] = useState(false);
+  const [previousRoute, setPreviousRoute] = useState<EvacRoute | null>(null);
+  const [alert, setAlert] = useState<RouteAlert | null>(null);
+  const [areas, setAreas] = useState<AreaIndex>(() => new Map());
+  const [fire, setFire] = useState<FireState | null>(null);
+  const [socket, setSocket] = useState<SocketStatus>('connecting');
+  const [events, setEvents] = useState<FireState['new_events']>([]);
+  const [simBusy, setSimBusy] = useState(false);
+  const [simError, setSimError] = useState<string | null>(null);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -90,27 +164,104 @@ export default function BuildingPage() {
     return () => ctrl.abort();
   }, [selectedId]);
 
+  // Suprafețele camerelor și starea focului: la fiecare etaj nou.
   useEffect(() => {
-    setRoute(null);
-    setRouteError(null);
+    if (selectedId === undefined) return;
+    const ctrl = new AbortController();
+    setAreas(new Map());
+    setFire(null);
+    setEvents([]);
+    setSimError(null);
+    fetchRoomAreas(selectedId, ctrl.signal)
+      .then((a) => setAreas(indexAreas(a)))
+      .catch(() => {
+        /* fără suprafețe, camerele se colorează ca discuri în jurul etichetei */
+      });
+    fetchFireState(selectedId, ctrl.signal)
+      .then((s) => {
+        if (isFireState(s)) setFire((cur) => cur ?? s);
+      })
+      .catch(() => {
+        /* backend vechi sau oprit: planul merge și fără simulare */
+      });
+    return () => ctrl.abort();
+  }, [selectedId]);
+
+  // Actualizări live pe /topic/floor/{id}.
+  useEffect(() => {
+    if (selectedId === undefined) return;
+    return subscribeFloor(
+      selectedId,
+      (s) => {
+        if (!isFireState(s) || s.floor_id !== selectedId) return;
+        setFire(s);
+        if (s.status === 'NONE') setEvents([]);
+        else if (s.new_events.length > 0) setEvents((cur) => addEvents(cur, s.new_events));
+      },
+      setSocket,
+    );
+  }, [selectedId]);
+
+  const fk = fireKey(fire);
+  const lastRequest = useRef<{ pick: Pick; floor: number } | null>(null);
+  const routeRef = useRef<EvacRoute | null>(null);
+  const fireRef = useRef<FireState | null>(null);
+  const areasRef = useRef<AreaIndex>(areas);
+  routeRef.current = route;
+  fireRef.current = fire;
+  areasRef.current = areas;
+
+  // Ruta: la fiecare cameră / punct ales și din nou când focul își schimbă starea.
+  useEffect(() => {
     if (!pick || selectedId === undefined) {
+      lastRequest.current = null;
+      setRoute(null);
+      setRouteError(null);
       setRouteLoading(false);
+      setPreviousRoute(null);
+      setAlert(null);
       return;
     }
+    const userChange = lastRequest.current?.pick !== pick || lastRequest.current?.floor !== selectedId;
+    lastRequest.current = { pick, floor: selectedId };
+    const old = userChange ? null : routeRef.current;
+    if (userChange) {
+      setRoute(null);
+      setRouteError(null);
+      setPreviousRoute(null);
+      setAlert(null);
+      setRouteLoading(true);
+    }
     const ctrl = new AbortController();
-    setRouteLoading(true);
     fetchRoute(selectedId, pick.start, ctrl.signal)
       .then((r) => {
+        if (old && routeChanged(old, r)) {
+          setPreviousRoute(old);
+          setAlert(changedRouteAlert(old, r, fireRef.current, areasRef.current));
+        }
         setRoute(r);
+        setRouteError(null);
         setRouteLoading(false);
       })
       .catch((e) => {
         if (e.name === 'AbortError') return;
+        if (old) {
+          setPreviousRoute(null);
+          setAlert(lostRouteAlert(old, fireRef.current, areasRef.current, errorMessage(e)));
+        }
+        setRoute(null);
         setRouteError(errorMessage(e));
         setRouteLoading(false);
       });
     return () => ctrl.abort();
-  }, [pick, selectedId]);
+  }, [pick, selectedId, fk]);
+
+  // Ruta veche se estompează, apoi dispare.
+  useEffect(() => {
+    if (!previousRoute) return;
+    const t = setTimeout(() => setPreviousRoute(null), OLD_ROUTE_MS);
+    return () => clearTimeout(t);
+  }, [previousRoute]);
 
   const rooms = useMemo(() => roomOptions(plan?.rooms ?? []), [plan]);
   const selectedRoomId = pick && 'roomId' in pick.start ? pick.start.roomId : null;
@@ -129,6 +280,24 @@ export default function BuildingPage() {
   }
 
   const roomLabel = selectedRoomId !== null ? rooms.find((r) => r.id === selectedRoomId)?.label : null;
+  const here = route?.start ?? pick?.point ?? null;
+  const closestFire = here ? nearestFire(fire, areas, here) : null;
+  const status = fire?.status ?? 'NONE';
+
+  async function simulate(action: () => Promise<FireState>) {
+    setSimBusy(true);
+    setSimError(null);
+    try {
+      const s = await action();
+      setFire(s);
+      if (s.status === 'NONE') setEvents([]);
+      else if (s.new_events.length > 0) setEvents((cur) => addEvents(cur, s.new_events));
+    } catch (e) {
+      setSimError(errorMessage(e));
+    } finally {
+      setSimBusy(false);
+    }
+  }
 
   return (
     <main className="page">
@@ -205,6 +374,70 @@ export default function BuildingPage() {
                     </select>
                   </label>
                 )}
+
+                {plan && (
+                  <section className="sim" aria-labelledby="sim-heading">
+                    <h2 id="sim-heading">Simulare</h2>
+                    <p className="muted sim__note">Demo: focul și detectoarele sunt simulate, nu sunt date reale.</p>
+                    <p className="sim__status" data-testid="sim-status">
+                      {status === 'NONE' && 'Niciun incendiu pe acest etaj.'}
+                      {status === 'RUNNING' &&
+                        `Incendiu în desfășurare · pasul ${fire!.step}${fire!.step_seconds ? ` · la fiecare ${fire!.step_seconds} s` : ''}`}
+                      {status === 'STOPPED' && `Oprit la pasul ${fire!.step} · camerele rămân afectate`}
+                    </p>
+                    <div className="sim__buttons">
+                      <button
+                        type="button"
+                        className="btn btn--fire"
+                        disabled={simBusy || selectedRoomId === null || status === 'RUNNING'}
+                        onClick={() => simulate(() => startFire(selectedId!, selectedRoomId!))}
+                      >
+                        Pornește foc în camera aleasă
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={simBusy || status !== 'RUNNING'}
+                        onClick={() => simulate(() => stopFire(selectedId!))}
+                      >
+                        Oprește
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={simBusy || status === 'NONE'}
+                        onClick={() => simulate(() => resetFire(selectedId!))}
+                      >
+                        Resetează
+                      </button>
+                    </div>
+                    {selectedRoomId === null && status !== 'RUNNING' && (
+                      <p className="muted sim__hint">Alege întâi o cameră din listă (sau apasă lângă numele ei pe plan).</p>
+                    )}
+                    {simError && (
+                      <p className="notice" role="alert">
+                        {simError}
+                      </p>
+                    )}
+                    <p className={`sim__socket sim__socket--${socket}`}>
+                      {socket === 'live' && 'Actualizări live'}
+                      {socket === 'connecting' && 'Se conectează la actualizările live…'}
+                      {socket === 'offline' && 'Fără actualizări live — reîncerc…'}
+                    </p>
+                    {events.length > 0 && (
+                      <ol className="sim__events" aria-label="Evenimente de la detectoare">
+                        {events.map((e) => (
+                          <li key={e.id}>
+                            <time dateTime={e.at}>{formatTime(e.at)}</time>{' '}
+                            <span className={`sim__event sim__event--${e.type.toLowerCase()}`}>{STATE_LABEL[e.type]}</span>{' '}
+                            în {e.room_name}
+                            {e.detector_id === null ? ' (fără detector)' : ''}
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                  </section>
+                )}
               </section>
 
               <section className="card card--plan" aria-labelledby="plan-heading" aria-busy={!plan && !planError}>
@@ -238,6 +471,15 @@ export default function BuildingPage() {
                         <dd>{plan.doors.length}</dd>
                       </div>
                     </dl>
+                    {alert && (
+                      <div className={`route-alert route-alert--${alert.kind}`} role="alert">
+                        <p className="route-alert__title">{alert.title}</p>
+                        <p className="route-alert__detail">{alert.detail}</p>
+                        <button type="button" className="btn route-alert__close" onClick={() => setAlert(null)}>
+                          Am înțeles
+                        </button>
+                      </div>
+                    )}
                     <div className="route-status" role="status" aria-live="polite" aria-label="Ruta de evacuare">
                       {!pick && <span className="muted">Alege camera din listă sau apasă pe plan unde te afli.</span>}
                       {routeLoading && <span className="muted">Se calculează ruta…</span>}
@@ -252,8 +494,23 @@ export default function BuildingPage() {
                         </p>
                       )}
                       {routeError && <p className="notice">{routeError}</p>}
+                      {closestFire && (
+                        <p className="fire-distance" data-testid="fire-distance">
+                          {closestFire.distM < 0.5
+                            ? `Focul e chiar lângă tine (${closestFire.name}) — ieși imediat!`
+                            : `Cel mai apropiat foc: ${Math.round(closestFire.distM)} m în linie dreaptă (${closestFire.name})`}
+                        </p>
+                      )}
                     </div>
-                    <FloorPlanPreview plan={plan} route={route} start={pick?.point ?? null} onPick={pickOnPlan} />
+                    <FloorPlanPreview
+                      plan={plan}
+                      route={route}
+                      previousRoute={previousRoute}
+                      start={pick?.point ?? null}
+                      fire={fire}
+                      areas={areas}
+                      onPick={pickOnPlan}
+                    />
                   </>
                 )}
               </section>

@@ -1,8 +1,20 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import BuildingPage, { roomOptions } from './BuildingPage';
-import { building, floorPlan, mockFetch, routeFromHol } from '../test/fixtures';
+import BuildingPage, { changedRouteAlert, roomOptions } from './BuildingPage';
+import type { EvacRoute, FireState } from '../api';
+import { indexAreas } from '../fireGeo';
+import { FakeWebSocket } from '../test/fakeWebSocket';
+import {
+  areasFloor10,
+  building,
+  fireState,
+  floorPlan,
+  mockFetch,
+  routeFrom103ToExit2,
+  routeFrom103ViaHol,
+  routeFromHol,
+} from '../test/fixtures';
 
 function ShowLocation() {
   const loc = useLocation();
@@ -171,6 +183,203 @@ describe('BuildingPage — ruta de evacuare', () => {
     await screen.findByRole('img', { name: 'Planul etajului: 3 ieșiri' });
     expect(screen.queryByTestId('route')).not.toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Camera în care te afli' })).toHaveValue('');
+  });
+});
+
+describe('BuildingPage — incendiu simulat', () => {
+  /** Ce răspunde backend-ul fals; testele schimbă ruta sau starea între pași. */
+  let backend: { route: EvacRoute | { status: number; detail: string }; fire: FireState };
+  let posts: { url: string; body: unknown }[];
+
+  beforeEach(() => {
+    backend = { route: routeFrom103ViaHol, fire: fireState() };
+    posts = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+        if (init?.method === 'POST') {
+          posts.push({ url, body: JSON.parse(String(init.body)) });
+          if (url.endsWith('/api/fire/start')) {
+            return backend.fire.status === 'RUNNING'
+              ? json({ status: 409, detail: 'Pe etajul 10 arde deja un incendiu.' }, 409)
+              : json((backend.fire = fireState({ 103: 'SMOKE' }, {}, [101])));
+          }
+          if (url.endsWith('/api/fire/stop')) return json((backend.fire = { ...backend.fire, status: 'STOPPED' }));
+          if (url.endsWith('/api/fire/reset')) return json((backend.fire = fireState()));
+        }
+        if (url.endsWith('/api/buildings/1')) return json(building);
+        if (url.endsWith('/api/floors/10')) return json(floorPlan(10, 4));
+        if (url.endsWith('/api/floors/10/room-areas')) return json(areasFloor10);
+        if (url.includes('/api/fire/state')) return json(backend.fire);
+        if (url.includes('/api/route')) {
+          const r = backend.route;
+          return 'status' in r ? json(r, r.status) : json(r);
+        }
+        return json({ detail: 'nu există' }, 404);
+      }),
+    );
+  });
+
+  async function liveSocket() {
+    await screen.findByRole('img', { name: 'Planul etajului: 4 ieșiri' });
+    const ws = FakeWebSocket.last();
+    act(() => ws.connect());
+    return ws;
+  }
+
+  async function chooseRoom103() {
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Camera în care te afli' }), '103');
+    expect(await screen.findByText('Ieșirea 1 — 10 m')).toBeInTheDocument();
+  }
+
+  it('se abonează la etaj și colorează camerele după starea primită', async () => {
+    renderPage();
+    const ws = await liveSocket();
+
+    expect(ws.sent.some((f) => f.includes('destination:/topic/floor/10'))).toBe(true);
+    expect(await screen.findByText('Actualizări live')).toBeInTheDocument();
+
+    act(() => ws.push(fireState({ 101: 'FIRE', 102: 'SMOKE', 103: 'HEAT' })));
+    expect(await screen.findByTestId('fire-room-101')).toHaveAttribute('data-state', 'FIRE');
+    expect(screen.getByTestId('fire-room-101')).toHaveClass('plan__fire--fire');
+    expect(screen.getByTestId('fire-room-102')).toHaveClass('plan__fire--smoke');
+    expect(screen.getByTestId('fire-room-103')).toHaveClass('plan__fire--heat');
+    // Suprafața camerei (dreptunghiul din room-areas), nu doar un punct.
+    expect(screen.getByTestId('fire-room-101').tagName).toBe('path');
+
+    act(() => ws.push(fireState({ 102: 'SMOKE' }, {}, [101])));
+    expect(await screen.findByTestId('fire-room-101')).toHaveAttribute('data-state', 'PREDICTED');
+    expect(screen.getByTestId('fire-room-101')).toHaveClass('plan__fire--predicted');
+    expect(screen.queryByTestId('fire-room-103')).not.toBeInTheDocument();
+    expect(screen.getByText(/Predicție/)).toBeInTheDocument();
+  });
+
+  it('când focul blochează drumul, recalculează ruta și afișează alerta și distanța până la foc', async () => {
+    renderPage();
+    const ws = await liveSocket();
+    await chooseRoom103();
+    expect(screen.queryByTestId('fire-distance')).not.toBeInTheDocument();
+
+    backend.route = routeFrom103ToExit2;
+    act(() => ws.push(fireState({ 101: 'FIRE' })));
+
+    const alert = await screen.findByText('Drum schimbat — focul a blocat HOL');
+    expect(alert.closest('[role="alert"]')).toHaveTextContent('Noua rută: Ieșirea 2 — 12 m');
+    expect(screen.getByText('Ieșirea 2 — 12 m')).toBeInTheDocument();
+    // Ruta veche se estompează; cea nouă se desenează.
+    expect(screen.getByTestId('old-route')).toBeInTheDocument();
+    expect(screen.getByTestId('route')).toHaveClass('plan__route-group--fresh');
+    // BIROU (8, 6) → marginea holului (7, 5): √2 ≈ 1 m.
+    expect(screen.getByTestId('fire-distance')).toHaveTextContent('Cel mai apropiat foc: 1 m în linie dreaptă (HOL)');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Am înțeles' }));
+    expect(screen.queryByText('Drum schimbat — focul a blocat HOL')).not.toBeInTheDocument();
+  });
+
+  it('nu recalculează ruta dacă nu s-a schimbat starea camerelor', async () => {
+    renderPage();
+    const ws = await liveSocket();
+    await chooseRoom103();
+    act(() => ws.push(fireState({ 102: 'SMOKE' })));
+    await screen.findByTestId('fire-room-102');
+    const routeCalls = () => vi.mocked(fetch).mock.calls.filter(([u]) => String(u).includes('/api/route')).length;
+    const before = routeCalls();
+
+    act(() => ws.push(fireState({ 102: 'SMOKE' }, { step: 1 })));
+
+    expect(routeCalls()).toBe(before);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('anunță când focul taie toate drumurile', async () => {
+    renderPage();
+    const ws = await liveSocket();
+    await chooseRoom103();
+
+    backend.route = { status: 422, detail: 'Focul taie toate drumurile spre ieșiri.' };
+    act(() => ws.push(fireState({ 101: 'FIRE' })));
+
+    expect(await screen.findByText('Nu mai există drum sigur — focul a blocat HOL')).toBeInTheDocument();
+    expect(screen.getAllByText('Focul taie toate drumurile spre ieșiri.').length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('route')).not.toBeInTheDocument();
+  });
+
+  it('panoul Simulare pornește, oprește și resetează focul', async () => {
+    renderPage();
+    await liveSocket();
+    const startBtn = screen.getByRole('button', { name: 'Pornește foc în camera aleasă' });
+    expect(startBtn).toBeDisabled();
+    expect(screen.getByTestId('sim-status')).toHaveTextContent('Niciun incendiu');
+
+    await chooseRoom103();
+    await userEvent.click(startBtn);
+
+    expect(posts[0]).toEqual({ url: expect.stringContaining('/api/fire/start'), body: { floorId: 10, roomId: 103 } });
+    expect(await screen.findByText('Incendiu în desfășurare · pasul 0 · la fiecare 5 s')).toBeInTheDocument();
+    expect(screen.getByTestId('fire-room-103')).toHaveClass('plan__fire--smoke');
+    expect(startBtn).toBeDisabled();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Oprește' }));
+    expect(posts[1]).toEqual({ url: expect.stringContaining('/api/fire/stop'), body: { floorId: 10 } });
+    expect(await screen.findByText(/Oprit la pasul 0/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Resetează' }));
+    expect(posts[2]).toEqual({ url: expect.stringContaining('/api/fire/reset'), body: { floorId: 10 } });
+    expect(await screen.findByText('Niciun incendiu pe acest etaj.')).toBeInTheDocument();
+    expect(screen.queryByTestId('fire-layer')).not.toBeInTheDocument();
+  });
+
+  it('arată eroarea backend-ului la pornire (409)', async () => {
+    backend.fire = fireState({ 101: 'SMOKE' });
+    backend.fire = { ...backend.fire, status: 'STOPPED' };
+    renderPage();
+    await liveSocket();
+    await chooseRoom103();
+    backend.fire = { ...backend.fire, status: 'RUNNING' };
+
+    await userEvent.click(screen.getByRole('button', { name: 'Pornește foc în camera aleasă' }));
+
+    expect(await screen.findByText('Pe etajul 10 arde deja un incendiu.')).toBeInTheDocument();
+  });
+
+  it('afișează evenimentele detectoarelor primite pe WebSocket', async () => {
+    renderPage();
+    const ws = await liveSocket();
+
+    act(() =>
+      ws.push(
+        fireState(
+          { 101: 'SMOKE' },
+          {
+            new_events: [
+              { id: 5, step: 0, at: '2026-11-08T16:00:00Z', type: 'SMOKE', room_id: 101, room_name: 'HOL', detector_id: 9 },
+            ],
+          },
+        ),
+      ),
+    );
+
+    const log = await screen.findByRole('list', { name: 'Evenimente de la detectoare' });
+    expect(log).toHaveTextContent('fum în HOL');
+  });
+});
+
+describe('changedRouteAlert', () => {
+  const areas = indexAreas(areasFloor10);
+
+  it('după resetare spune că drumul s-a actualizat, nu că focul l-a blocat', () => {
+    expect(changedRouteAlert(routeFrom103ToExit2, routeFrom103ViaHol, fireState(), areas)).toMatchObject({
+      kind: 'info',
+      title: 'Drum actualizat — simularea a fost oprită și resetată',
+    });
+  });
+
+  it('fumul pe drumul vechi', () => {
+    expect(changedRouteAlert(routeFrom103ViaHol, routeFrom103ToExit2, fireState({ 101: 'SMOKE' }), areas).title).toBe(
+      'Drum schimbat — fum pe drumul vechi (HOL)',
+    );
   });
 });
 

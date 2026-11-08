@@ -77,10 +77,22 @@ export class ApiError extends Error {
   }
 }
 
-async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+  return request<T>(path, { headers: { Accept: 'application/json' }, signal });
+}
+
+function postJson<T>(path: string, body: unknown): Promise<T> {
+  return request<T>(path, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+async function request<T>(path: string, init: RequestInit): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${API_URL}${path}`, { headers: { Accept: 'application/json' }, signal });
+    res = await fetch(`${API_URL}${path}`, init);
   } catch (e) {
     if ((e as Error).name === 'AbortError') throw e;
     throw new ApiError(0, `Serverul nu răspunde (${API_URL}). Backend-ul este pornit?`);
@@ -115,6 +127,52 @@ export function fetchRoute(floorId: number, start: RouteStart, signal?: AbortSig
   }
   return getJson<EvacRoute>(`/api/route?${q}`, signal);
 }
+
+// --- Incendiu SIMULAT (demo) ---
+
+export type FireLevel = 'SMOKE' | 'HEAT' | 'FIRE';
+export type RoomFireState = 'CLEAR' | FireLevel;
+
+/** Starea focului pe un etaj: răspunsul REST și mesajele de pe /topic/floor/{id}. */
+export interface FireState {
+  floor_id: number;
+  incident_id: number | null;
+  status: 'NONE' | 'RUNNING' | 'STOPPED';
+  step: number;
+  step_seconds: number | null;
+  updated_at: string;
+  rooms: { id: number; name: string; pos: Point; state: RoomFireState; predicted: boolean }[];
+  detectors: { id: number; pos: Point; room_id: number | null; simulated: boolean; state: RoomFireState }[];
+  new_events: {
+    id: number;
+    step: number;
+    at: string;
+    type: FireLevel;
+    room_id: number;
+    room_name: string;
+    detector_id: number | null;
+  }[];
+}
+
+/** Suprafața dedusă a camerelor: dreptunghiuri [x, y, lățime, înălțime] în metri (y = latura de jos). */
+export interface RoomAreas {
+  floor_id: number;
+  cell_m: number;
+  rooms: { id: number; rects: [number, number, number, number][] }[];
+}
+
+export const fetchFireState = (floorId: number, signal?: AbortSignal) =>
+  getJson<FireState>(`/api/fire/state?floorId=${floorId}`, signal);
+export const fetchRoomAreas = (floorId: number, signal?: AbortSignal) =>
+  getJson<RoomAreas>(`/api/floors/${floorId}/room-areas`, signal);
+
+export const startFire = (floorId: number, roomId: number) =>
+  postJson<FireState>('/api/fire/start', { floorId, roomId });
+export const stopFire = (floorId: number) => postJson<FireState>('/api/fire/stop', { floorId });
+export const resetFire = (floorId: number) => postJson<FireState>('/api/fire/reset', { floorId });
+
+/** Adresa STOMP a backend-ului (același server ca API-ul, schema ws/wss). */
+export const WS_URL = `${API_URL.replace(/^http/, 'ws')}/ws`;
 
 export function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);

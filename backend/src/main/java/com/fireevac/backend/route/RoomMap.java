@@ -17,10 +17,11 @@ import com.fireevac.backend.route.NavGraph.Kind;
  * Împărțirea etajului pe camere, pentru simularea incendiului. Planul are doar eticheta camerei (fără contur),
  * așa că încăperile se deduc din graful de navigare:
  * <ol>
- * <li>Se „închid” ușile (linia golului, ușor prelungită) și se caută zonele de grilă legate între ele — fiecare
- * zonă e un spațiu mărginit de pereți și uși.</li>
- * <li>Fiecare etichetă cade într-o zonă; o zonă cu mai multe etichete (ex. hol lung cu două nume) se împarte după
- * cea mai apropiată etichetă. Zonele fără etichetă (exteriorul clădirii, nișe nenumite) nu aparțin nicio camere.</li>
+ * <li>Se „închid” ușile (linia golului, ușor prelungită); fiecare nod de grilă aparține etichetei celei mai apropiate
+ * pe drum (fără a trece prin pereți sau uși). Exteriorul (spațiul liber de lângă marginea planului) concurează ca o
+ * etichetă în plus, ca o cameră legată de afară printr-un gol nedesenat să nu se întindă afară. Spațiile la care nu
+ * ajunge nicio etichetă (nișe închise, nenumite) nu aparțin nicio camere.</li>
+ * <li>O zonă cu mai multe etichete (ex. hol lung cu două nume) se împarte astfel după distanța pe drum.</li>
  * <li>Două camere sunt vecine dacă o ușă le leagă sau dacă se ating direct, fără perete între ele.</li>
  * </ol>
  * Focul se extinde doar între camere vecine, deci nu trece prin pereți. Imuabil, ca și {@link NavGraph}.
@@ -31,6 +32,24 @@ public final class RoomMap {
 	private static final double DOOR_CLOSE_EXTRA = 0.15;
 	/** Raza în care se caută spațiul de o parte și de alta a unei uși. */
 	private static final double DOOR_SIDE_RADIUS = 1.2;
+	/** Proprietarul nodurilor de afară (nu aparțin nicio camere). */
+	private static final int OUTSIDE = -2;
+	/** Nodurile la cel mult atât de marginea planului, care o văd direct, sunt considerate afară. */
+	private static final double OUTSIDE_BAND = 1.0;
+	private static final double OUTSIDE_PUSH = 0.05;
+	/** Exteriorul pornește cu atâția metri în urmă: la egalitate, spațiul rămâne al camerei. */
+	private static final double OUTSIDE_HANDICAP = 2.0;
+	/** Lângă o ieșire nu se pun surse de exterior. */
+	private static final double EXIT_CLEAR_RADIUS = 2.0;
+
+	private static boolean nearExit(FloorGeometry g, Pt p) {
+		for (Place e : g.exits()) {
+			if (e.pos().dist(p) < EXIT_CLEAR_RADIUS) {
+				return true;
+			}
+		}
+		return false;
+	}
 
 	private final List<Place> rooms;
 	private final Map<Long, Integer> index;
@@ -86,6 +105,75 @@ public final class RoomMap {
 		return best;
 	}
 
+	/**
+	 * Suprafața fiecărei camere, ca dreptunghiuri {x, y, lățime, înălțime} în metri (y = latura de jos): celulele de
+	 * {@value NavGraph#STEP} m ale grilei din cameră, unite pe rânduri și apoi pe coloane. Spațiul de lângă pereți
+	 * (sub {@value NavGraph#CLEARANCE} m) nu are noduri, deci nu e acoperit.
+	 */
+	public Map<Long, List<double[]>> areas() {
+		final double s = NavGraph.STEP;
+		Map<Integer, java.util.TreeMap<Integer, java.util.TreeSet<Integer>>> cells = new HashMap<>();
+		for (int u = 0; u < nodeRoom.length; u++) {
+			if (graph.kinds[u] != Kind.GRID || nodeRoom[u] < 0) {
+				continue;
+			}
+			int i = (int) Math.round((graph.nodes[u].x() - s / 2) / s);
+			int j = (int) Math.round((graph.nodes[u].y() - s / 2) / s);
+			cells.computeIfAbsent(nodeRoom[u], k -> new java.util.TreeMap<>())
+				.computeIfAbsent(j, k -> new java.util.TreeSet<>())
+				.add(i);
+		}
+		Map<Long, List<double[]>> out = new java.util.LinkedHashMap<>();
+		for (int r = 0; r < rooms.size(); r++) {
+			List<double[]> rects = new ArrayList<>();
+			var rows = cells.get(r);
+			if (rows != null) {
+				// Dreptunghiuri deschise: [i0, i1] → {i0, j0, i1, j1}; se prelungesc în sus cât rândul următor are
+				// exact aceeași bucată.
+				Map<Long, int[]> open = new HashMap<>();
+				for (var row : rows.entrySet()) {
+					int j = row.getKey();
+					Map<Long, int[]> next = new HashMap<>();
+					Integer start = null;
+					Integer prev = null;
+					for (int i : row.getValue()) {
+						if (start == null) {
+							start = i;
+						}
+						else if (i != prev + 1) {
+							extend(open, next, start, prev, j);
+							start = i;
+						}
+						prev = i;
+					}
+					extend(open, next, start, prev, j);
+					open.values().forEach(o -> rects.add(rect(o, s)));
+					open = next;
+				}
+				open.values().forEach(o -> rects.add(rect(o, s)));
+			}
+			out.put(rooms.get(r).id(), rects);
+		}
+		return out;
+	}
+
+	private static void extend(Map<Long, int[]> open, Map<Long, int[]> next, int i0, int i1, int j) {
+		long key = ((long) i0 << 32) | (i1 & 0xffffffffL);
+		int[] o = open.get(key);
+		if (o != null && o[3] == j - 1) {
+			open.remove(key);
+			o[3] = j;
+		}
+		else {
+			o = new int[] { i0, j, i1, j };
+		}
+		next.put(key, o);
+	}
+
+	private static double[] rect(int[] o, double s) {
+		return new double[] { o[0] * s, o[1] * s, (o[2] - o[0] + 1) * s, (o[3] - o[1] + 1) * s };
+	}
+
 	/** Factorul de cost pe nod pentru pericolele date pe camere. */
 	HazardMap hazards(Map<Long, Hazard> byRoom) {
 		if (byRoom.isEmpty()) {
@@ -117,39 +205,61 @@ public final class RoomMap {
 		}
 		WallIndex closed = new WallIndex(closures);
 
-		// 1. Zonele: componente conexe ale grilei, cu ușile închise.
-		int[] parent = new int[n];
-		for (int i = 0; i < n; i++) {
-			parent[i] = i;
+		// 1. Fiecare nod de grilă aparține sursei celei mai apropiate pe drum (fără a trece prin pereți sau prin uși
+		// închise): eticheta unei camere sau exteriorul (marginea planului). Așa, o cameră legată de exterior printr-un
+		// gol nedesenat ca ușă nu „curge” afară, iar o zonă cu două etichete se împarte după distanța pe drum.
+		List<Place> rooms = List.copyOf(g.rooms());
+		int[] owner = new int[n];
+		double[] dist = new double[n];
+		Arrays.fill(owner, -1);
+		Arrays.fill(dist, Double.POSITIVE_INFINITY);
+		java.util.PriorityQueue<double[]> queue = new java.util.PriorityQueue<>((x, y) -> Double.compare(x[0], y[0]));
+		for (int r = 0; r < rooms.size(); r++) {
+			Integer roomNode = graph.roomNodes.get(rooms.get(r).id());
+			int grid = roomNode == null ? -1 : nearestGridNeighbour(graph, closed, roomNode);
+			if (grid >= 0 && dist[grid] > 0) {
+				dist[grid] = 0;
+				owner[grid] = r;
+				queue.add(new double[] { 0, grid });
+			}
+		}
+		double maxX = g.width();
+		double maxY = g.height();
+		for (Pt q : graph.nodes) {
+			maxX = Math.max(maxX, q.x());
+			maxY = Math.max(maxY, q.y());
 		}
 		for (int u = 0; u < n; u++) {
-			if (graph.kinds[u] != Kind.GRID) {
+			// Golul unei ieșiri dă și el afară, dar spațiul din fața ieșirii e al camerei (holului) din care se iese.
+			if (graph.kinds[u] == Kind.GRID && owner[u] < 0 && !nearExit(g, graph.nodes[u])
+					&& seesOutside(graph, graph.nodes[u], maxX, maxY)) {
+				dist[u] = OUTSIDE_HANDICAP;
+				owner[u] = OUTSIDE;
+				queue.add(new double[] { OUTSIDE_HANDICAP, u });
+			}
+		}
+		while (!queue.isEmpty()) {
+			double[] top = queue.poll();
+			int u = (int) top[1];
+			if (top[0] > dist[u]) {
 				continue;
 			}
 			for (int e = graph.adjStart[u]; e < graph.adjStart[u + 1]; e++) {
 				int v = graph.adjTo[e];
-				if (v > u && graph.kinds[v] == Kind.GRID && !closed.blocked(graph.nodes[u], graph.nodes[v])) {
-					union(parent, u, v);
+				double nd = dist[u] + graph.adjLen[e];
+				if (graph.kinds[v] == Kind.GRID && nd < dist[v] && !closed.blocked(graph.nodes[u], graph.nodes[v])) {
+					dist[v] = nd;
+					owner[v] = owner[u];
+					queue.add(new double[] { nd, v });
 				}
-			}
-		}
-
-		// 2. Eticheta fiecărei camere cade în zona celui mai apropiat nod de grilă legat direct de ea.
-		List<Place> rooms = List.copyOf(g.rooms());
-		Map<Integer, List<Integer>> roomsInZone = new HashMap<>();
-		for (int r = 0; r < rooms.size(); r++) {
-			Integer roomNode = graph.roomNodes.get(rooms.get(r).id());
-			int grid = roomNode == null ? -1 : nearestGridNeighbour(graph, closed, roomNode);
-			if (grid >= 0) {
-				roomsInZone.computeIfAbsent(find(parent, grid), k -> new ArrayList<>()).add(r);
 			}
 		}
 
 		int[] nodeRoom = new int[n];
 		Arrays.fill(nodeRoom, -1);
 		for (int u = 0; u < n; u++) {
-			if (graph.kinds[u] == Kind.GRID) {
-				nodeRoom[u] = closestLabel(roomsInZone.get(find(parent, u)), rooms, graph.nodes[u]);
+			if (graph.kinds[u] == Kind.GRID && owner[u] >= 0) {
+				nodeRoom[u] = owner[u];
 			}
 		}
 		for (int r = 0; r < rooms.size(); r++) {
@@ -161,12 +271,12 @@ public final class RoomMap {
 		// Ușile, scările și ieșirile iau camera celui mai apropiat nod de grilă legat de ele.
 		for (int u = 0; u < n; u++) {
 			if (graph.kinds[u] != Kind.GRID && graph.kinds[u] != Kind.ROOM) {
-				int grid = nearestGridNeighbour(graph, closed, u);
+				int grid = nearestGridNeighbour(graph, closed, u, nodeRoom);
 				nodeRoom[u] = grid >= 0 ? nodeRoom[grid] : -1;
 			}
 		}
 
-		// 3. Vecinii: camere care se ating în aceeași zonă + camerele de o parte și de alta a fiecărei uși.
+		// 2. Vecinii: camere care se ating fără perete sau ușă între ele + camerele de o parte și de alta a ușilor.
 		List<Set<Long>> neighbours = new ArrayList<>();
 		for (int r = 0; r < rooms.size(); r++) {
 			neighbours.add(new TreeSet<>());
@@ -177,8 +287,8 @@ public final class RoomMap {
 			}
 			for (int e = graph.adjStart[u]; e < graph.adjStart[u + 1]; e++) {
 				int v = graph.adjTo[e];
-				if (graph.kinds[v] == Kind.GRID && nodeRoom[v] >= 0 && nodeRoom[v] != nodeRoom[u]
-						&& find(parent, u) == find(parent, v)) {
+				if (v > u && graph.kinds[v] == Kind.GRID && nodeRoom[v] >= 0 && nodeRoom[v] != nodeRoom[u]
+						&& !closed.blocked(graph.nodes[u], graph.nodes[v])) {
 					link(neighbours, rooms, nodeRoom[u], nodeRoom[v]);
 				}
 			}
@@ -225,50 +335,38 @@ public final class RoomMap {
 		return best < 0 ? -1 : nodeRoom[best];
 	}
 
+	/**
+	 * Nod în spațiul liber de lângă marginea planului, de unde marginea se vede direct (fără perete între): e afară.
+	 * Un nod dintr-o cameră lipită de marginea planului are peretele exterior între el și margine.
+	 */
+	private static boolean seesOutside(NavGraph graph, Pt p, double maxX, double maxY) {
+		Pt[] edges = { new Pt(-OUTSIDE_PUSH, p.y()), new Pt(maxX + OUTSIDE_PUSH, p.y()), new Pt(p.x(), -OUTSIDE_PUSH),
+				new Pt(p.x(), maxY + OUTSIDE_PUSH) };
+		for (Pt edge : edges) {
+			if (p.dist(edge) <= OUTSIDE_BAND + OUTSIDE_PUSH && !graph.walls.blocked(p, edge)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	private static int nearestGridNeighbour(NavGraph graph, WallIndex closed, int u) {
+		return nearestGridNeighbour(graph, closed, u, null);
+	}
+
+	/** Cel mai apropiat vecin de grilă al nodului u (dacă {@code nodeRoom} e dat: doar dintre cei dintr-o cameră). */
+	private static int nearestGridNeighbour(NavGraph graph, WallIndex closed, int u, int[] nodeRoom) {
 		int best = -1;
 		double bestD = Double.POSITIVE_INFINITY;
 		for (int e = graph.adjStart[u]; e < graph.adjStart[u + 1]; e++) {
 			int v = graph.adjTo[e];
-			if (graph.kinds[v] == Kind.GRID && graph.adjLen[e] < bestD
+			if (graph.kinds[v] == Kind.GRID && graph.adjLen[e] < bestD && (nodeRoom == null || nodeRoom[v] >= 0)
 					&& !closed.blocked(graph.nodes[u], graph.nodes[v])) {
 				bestD = graph.adjLen[e];
 				best = v;
 			}
 		}
 		return best;
-	}
-
-	private static int closestLabel(List<Integer> candidates, List<Place> rooms, Pt p) {
-		if (candidates == null) {
-			return -1;
-		}
-		int best = candidates.get(0);
-		double bestD = Double.POSITIVE_INFINITY;
-		for (int r : candidates) {
-			double d = rooms.get(r).pos().dist(p);
-			if (d < bestD) {
-				bestD = d;
-				best = r;
-			}
-		}
-		return best;
-	}
-
-	private static int find(int[] parent, int x) {
-		while (parent[x] != x) {
-			parent[x] = parent[parent[x]];
-			x = parent[x];
-		}
-		return x;
-	}
-
-	private static void union(int[] parent, int a, int b) {
-		int ra = find(parent, a);
-		int rb = find(parent, b);
-		if (ra != rb) {
-			parent[ra] = rb;
-		}
 	}
 
 	/**

@@ -1,4 +1,4 @@
-import type { Building, EvacRoute, FloorPlan } from '../api';
+import type { Building, EvacRoute, FireState, FloorPlan, Point, RoomAreas, RoomFireState } from '../api';
 
 /** Date de test (nu sunt reale). */
 export const building: Building = {
@@ -51,6 +51,72 @@ export const routeFromHol: EvacRoute = {
     [5, 4],
     [2, 2],
     [0, 0],
+  ],
+};
+
+/**
+ * Suprafețele camerelor de pe etajul 10 (plan 10 × 8 m): HOL în mijloc-jos, câte un BIROU în stânga-sus și
+ * dreapta-sus.
+ */
+export const areasFloor10: RoomAreas = {
+  floor_id: 10,
+  cell_m: 0.25,
+  rooms: [
+    { id: 101, rects: [[3, 1, 4, 4]] },
+    { id: 102, rects: [[0, 5, 3, 3]] },
+    { id: 103, rects: [[7, 5, 3, 3]] },
+  ],
+};
+
+/** Starea focului SIMULAT pe etajul 10; camerele nemenționate sunt CLEAR. */
+export function fireState(
+  states: Partial<Record<101 | 102 | 103, RoomFireState>> = {},
+  extra: Partial<FireState> = {},
+  predictedIds: number[] = [],
+): FireState {
+  const names: Record<number, string> = { 101: 'HOL', 102: 'BIROU', 103: 'BIROU' };
+  const pos: Record<number, Point> = { 101: [5, 4], 102: [2, 6], 103: [8, 6] };
+  return {
+    floor_id: 10,
+    incident_id: Object.keys(states).length > 0 ? 1 : null,
+    status: Object.keys(states).length > 0 ? 'RUNNING' : 'NONE',
+    step: 0,
+    step_seconds: 5,
+    updated_at: '2026-11-08T16:00:00Z',
+    rooms: [101, 102, 103].map((id) => ({
+      id,
+      name: names[id],
+      pos: pos[id],
+      state: states[id as 101] ?? 'CLEAR',
+      predicted: predictedIds.includes(id),
+    })),
+    detectors: [],
+    new_events: [],
+    ...extra,
+  };
+}
+
+/** Din BIROU (103) prin HOL până la ieșirea 1, și varianta pe la ieșirea 2 (ocolind HOL). */
+export const routeFrom103ViaHol: EvacRoute = {
+  floor_id: 10,
+  start: [8, 6],
+  room: { id: 103, name: 'BIROU' },
+  exit: { id: 7, number: 1, label: 'Ieșirea 1', block: 'Exit', pos: [0, 0] },
+  length_m: 10.2,
+  points: [
+    [8, 6],
+    [5, 3],
+    [0, 0],
+  ],
+};
+export const routeFrom103ToExit2: EvacRoute = {
+  ...routeFrom103ViaHol,
+  exit: { id: 8, number: 2, label: 'Ieșirea 2', block: 'Exit', pos: [1, 0] },
+  length_m: 12.4,
+  points: [
+    [8, 6],
+    [9.5, 0.5],
+    [1, 0],
   ],
 };
 

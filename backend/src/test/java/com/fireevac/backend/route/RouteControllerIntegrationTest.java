@@ -134,6 +134,17 @@ class RouteControllerIntegrationTest {
 	}
 
 	@Test
+	void roomAreasAreServed() throws Exception {
+		mvc.perform(get("/api/floors/{id}/room-areas", floorId))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.floor_id").value(floorId))
+			.andExpect(jsonPath("$.cell_m").value(0.25))
+			.andExpect(jsonPath("$.rooms[0].id").isNumber())
+			.andExpect(jsonPath("$.rooms[0].rects[0].length()").value(4));
+		mvc.perform(get("/api/floors/{id}/room-areas", 999999)).andExpect(status().isNotFound());
+	}
+
+	@Test
 	void unknownRoomOrFloorGives404() throws Exception {
 		mvc.perform(get("/api/route").param("floorId", String.valueOf(floorId)).param("roomId", "999999"))
 			.andExpect(status().isNotFound());
