@@ -176,15 +176,26 @@ public final class RoomMap {
 
 	/** Factorul de cost pe nod pentru pericolele date pe camere. */
 	HazardMap hazards(Map<Long, Hazard> byRoom) {
+		Map<Long, Double> factors = new HashMap<>();
+		byRoom.forEach((id, h) -> {
+			if (h != null) {
+				factors.put(id, h.costFactor());
+			}
+		});
+		return costs(factors);
+	}
+
+	/** Factorul de cost pe nod pentru factorii dați pe camere (1 = liber, ∞ = blocat). */
+	HazardMap costs(Map<Long, Double> byRoom) {
 		if (byRoom.isEmpty()) {
 			return HazardMap.NONE;
 		}
 		double[] roomFactor = new double[rooms.size()];
 		Arrays.fill(roomFactor, 1.0);
-		byRoom.forEach((id, h) -> {
+		byRoom.forEach((id, f) -> {
 			Integer i = index.get(id);
-			if (i != null && h != null) {
-				roomFactor[i] = h.costFactor();
+			if (i != null && f != null && f > 0) {
+				roomFactor[i] = f;
 			}
 		});
 		return new HazardMap(this, nodeRoom, roomFactor);

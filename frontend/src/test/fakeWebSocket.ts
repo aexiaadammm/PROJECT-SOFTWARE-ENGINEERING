@@ -48,6 +48,11 @@ export class FakeWebSocket {
     );
   }
 
+  /** Un mesaj JSON oarecare pe o destinație. */
+  pushTo(destination: string, body: unknown) {
+    this.receive(`MESSAGE\ndestination:${destination}\ncontent-type:application/json\n\n${JSON.stringify(body)}\u0000`);
+  }
+
   /** Închidere venită de la server (rețea căzută). */
   drop() {
     this.readyState = 3;

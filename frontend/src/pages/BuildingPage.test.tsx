@@ -213,7 +213,12 @@ describe('BuildingPage — incendiu simulat', () => {
           }
           if (url.endsWith('/api/fire/stop')) return json((backend.fire = { ...backend.fire, status: 'STOPPED' }));
           if (url.endsWith('/api/fire/reset')) return json((backend.fire = fireState()));
+          if (url.endsWith('/api/occupants/reports')) {
+            const b = JSON.parse(String(init.body));
+            return json({ id: posts.length, session_tag: String(b.sessionId).slice(0, 8), type: b.type, status: 'UNCONFIRMED' }, 201);
+          }
         }
+        if (url.includes('/api/occupants/blocked')) return json({ floor_id: 10, rooms: [] });
         if (url.endsWith('/api/buildings/1')) return json(building);
         if (url.endsWith('/api/floors/10')) return json(floorPlan(10, 4));
         if (url.endsWith('/api/floors/10/room-areas')) return json(areasFloor10);
@@ -381,6 +386,143 @@ describe('BuildingPage — incendiu simulat', () => {
 
     const log = await screen.findByRole('list', { name: 'Evenimente de la detectoare' });
     expect(log).toHaveTextContent('fum în HOL');
+  });
+});
+
+describe('BuildingPage — ocupantul în timpul incendiului', () => {
+  let posts: { url: string; body: Record<string, unknown> }[];
+  let currentRoute: EvacRoute;
+
+  beforeEach(() => {
+    posts = [];
+    currentRoute = routeFrom103ViaHol;
+    sessionStorage.clear();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+        if (init?.method === 'POST') {
+          const body = JSON.parse(String(init.body));
+          posts.push({ url, body });
+          return json({ id: posts.length, session_tag: String(body.sessionId).slice(0, 8), type: body.type }, 201);
+        }
+        if (url.endsWith('/api/buildings/1')) return json(building);
+        if (url.endsWith('/api/floors/10')) return json(floorPlan(10, 4));
+        if (url.endsWith('/api/floors/10/room-areas')) return json(areasFloor10);
+        if (url.includes('/api/fire/state')) return json(fireState({ 102: 'SMOKE' }));
+        if (url.includes('/api/occupants/blocked')) return json({ floor_id: 10, rooms: [] });
+        if (url.includes('/api/route')) return json(currentRoute);
+        return json({ detail: 'nu există' }, 404);
+      }),
+    );
+  });
+
+  const bar = () => screen.getByRole('region', { name: 'Acțiuni în caz de incendiu' });
+
+  async function ready() {
+    await screen.findByRole('img', { name: 'Planul etajului: 4 ieșiri' });
+    await screen.findByRole('region', { name: 'Acțiuni în caz de incendiu' });
+    const ws = FakeWebSocket.last();
+    act(() => ws.connect());
+    return ws;
+  }
+
+  it('în timpul incendiului ocupantul vede butoanele mari; „Sunt în siguranță” merge și fără loc', async () => {
+    renderPage();
+    await ready();
+
+    expect(within(bar()).getByRole('button', { name: 'Am nevoie de ajutor' })).toBeDisabled();
+    expect(within(bar()).getByRole('button', { name: 'Raportează' })).toBeDisabled();
+    await userEvent.click(within(bar()).getByRole('button', { name: 'Sunt în siguranță' }));
+
+    expect(posts[0].url).toContain('/api/occupants/reports');
+    expect(posts[0].body).toMatchObject({ floorId: 10, type: 'SAFE' });
+    expect(String(posts[0].body.sessionId)).toMatch(/^[0-9a-f-]{36}$/);
+    expect(await within(bar()).findByRole('status')).toHaveTextContent('Ai anunțat că ești în siguranță');
+  });
+
+  it('„Am nevoie de ajutor” trimite camera și motivele alese, cu același id anonim', async () => {
+    renderPage();
+    await ready();
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Camera în care te afli' }), '103');
+
+    await userEvent.click(within(bar()).getByRole('button', { name: 'Am nevoie de ajutor' }));
+    await userEvent.click(within(bar()).getByRole('button', { name: 'Sunt rănit' }));
+    await userEvent.click(within(bar()).getByRole('button', { name: 'Mobilitate redusă' }));
+    await userEvent.click(within(bar()).getByRole('button', { name: 'Trimite cererea de ajutor' }));
+
+    expect(posts[0].body).toMatchObject({ floorId: 10, roomId: 103, type: 'NEED_HELP', reasons: ['INJURED', 'REDUCED_MOBILITY'] });
+    expect(await within(bar()).findByRole('status')).toHaveTextContent('Cererea de ajutor a fost trimisă dispeceratului (BIROU 2)');
+
+    await userEvent.click(within(bar()).getByRole('button', { name: 'Sunt în siguranță' }));
+    expect(posts[1].body.sessionId).toBe(posts[0].body.sessionId);
+  });
+
+  it('„Raportează” → „Drum blocat” trimite locul ales pe plan', async () => {
+    renderPage();
+    await ready();
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Camera în care te afli' }), '101');
+
+    await userEvent.click(within(bar()).getByRole('button', { name: 'Raportează' }));
+    await userEvent.click(within(bar()).getByRole('button', { name: 'Drum blocat' }));
+
+    expect(posts[0].body).toMatchObject({ floorId: 10, roomId: 101, type: 'ROUTE_BLOCKED' });
+    expect(posts[0].body).not.toHaveProperty('reasons');
+    expect(await within(bar()).findByRole('status')).toHaveTextContent(/Ai raportat drum blocat \(HOL\) · .+ · neconfirmat/);
+  });
+
+  it('un „drum blocat” raportat de alt ocupant îi schimbă ruta și apare pe plan', async () => {
+    renderPage();
+    const ws = await ready();
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Camera în care te afli' }), '103');
+    expect(await screen.findByText('Ieșirea 1 — 10 m')).toBeInTheDocument();
+
+    currentRoute = routeFrom103ToExit2;
+    act(() =>
+      ws.pushTo('/topic/floor/10/reports', {
+        floor_id: 10,
+        rooms: [{ room_id: 101, room_name: 'HOL', reports: 1, cost_factor: 5, last_at: '2026-11-08T10:00:00Z' }],
+      }),
+    );
+
+    expect(await screen.findByText('Drum schimbat — alți ocupanți au raportat drum blocat în HOL')).toBeInTheDocument();
+    expect(screen.getByText('Ieșirea 2 — 12 m')).toBeInTheDocument();
+    expect(screen.getByTestId('blocked-room-101')).toBeInTheDocument();
+    expect(screen.getByText(/Drum blocat \(raportat, neconfirmat\)/)).toBeInTheDocument();
+  });
+
+  it('fără incendiu nu apar butoanele; adminul nu le are nici în timpul incendiului', async () => {
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const body = url.endsWith('/api/buildings/1')
+        ? building
+        : url.endsWith('/api/floors/10')
+          ? floorPlan(10, 4)
+          : url.includes('/api/fire/state')
+            ? fireState()
+            : null;
+      return body ? new Response(JSON.stringify(body), { status: 200 }) : new Response('{}', { status: 404 });
+    });
+    const first = renderPage();
+    await screen.findByRole('img', { name: 'Planul etajului: 4 ieșiri' });
+    expect(screen.queryByRole('region', { name: 'Acțiuni în caz de incendiu' })).not.toBeInTheDocument();
+    first.unmount();
+
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const body = url.endsWith('/api/buildings/1')
+        ? building
+        : url.endsWith('/api/floors/10')
+          ? floorPlan(10, 4)
+          : url.includes('/api/fire/state')
+            ? fireState({ 101: 'FIRE' })
+            : null;
+      return body ? new Response(JSON.stringify(body), { status: 200 }) : new Response('{}', { status: 404 });
+    });
+    renderPage('/buildings/1', 'ADMIN');
+    await screen.findByRole('heading', { name: 'Simulare' });
+    expect(screen.queryByRole('region', { name: 'Acțiuni în caz de incendiu' })).not.toBeInTheDocument();
   });
 });
 

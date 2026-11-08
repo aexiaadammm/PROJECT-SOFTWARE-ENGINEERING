@@ -16,6 +16,10 @@ public interface FloorRepository extends JpaRepository<Floor, Long> {
 
 	Optional<Floor> findByBuildingIdAndLevel(Long buildingId, int level);
 
+	/** Id-ul clădirii unui etaj, fără a încărca etajul. */
+	@Query("select f.building.id from Floor f where f.id = :floorId")
+	Optional<Long> findBuildingId(Long floorId);
+
 	/**
 	 * Șterge etajul direct în DB; pereții, ușile etc. se șterg prin ON DELETE CASCADE.
 	 * Sesiunea Hibernate e golită după ștergere, ca elementele vechi încărcate în aceeași

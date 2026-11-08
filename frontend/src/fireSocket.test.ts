@@ -1,4 +1,4 @@
-import { decodeFrames, encodeFrame, RECONNECT_MS, subscribeFloor } from './fireSocket';
+import { decodeFrames, encodeFrame, RECONNECT_MS, subscribeFloor, subscribeTopics } from './fireSocket';
 import { FakeWebSocket } from './test/fakeWebSocket';
 import { fireState } from './test/fixtures';
 
@@ -26,7 +26,7 @@ describe('subscribeFloor', () => {
     expect(ws.url).toBe('ws://test/ws');
     ws.connect();
     expect(ws.sent[0]).toMatch(/^CONNECT\naccept-version:1\.2/);
-    expect(ws.sent[1]).toContain('SUBSCRIBE\nid:floor-10\ndestination:/topic/floor/10');
+    expect(ws.sent[1]).toContain('SUBSCRIBE\nid:sub-0\ndestination:/topic/floor/10');
     expect(onStatus).toHaveBeenLastCalledWith('live');
 
     ws.push(fireState({ 101: 'SMOKE' }));
@@ -52,5 +52,21 @@ describe('subscribeFloor', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('mai multe topicuri pe o legătură, cu antete la CONNECT', () => {
+    const onMessage = vi.fn();
+    const stop = subscribeTopics(['/topic/a', '/topic/b'], onMessage, undefined, {
+      url: 'ws://test/ws',
+      headers: { Authorization: 'Bearer tok' },
+    });
+    const ws = FakeWebSocket.last();
+    ws.connect();
+
+    expect(ws.sent[0]).toContain('Authorization:Bearer tok');
+    expect(ws.sent.slice(1).map((f) => f.split('\n')[2])).toEqual(['destination:/topic/a', 'destination:/topic/b']);
+    ws.receive('MESSAGE\ndestination:/topic/b\n\n{"x":1}\u0000');
+    expect(onMessage).toHaveBeenCalledWith('/topic/b', { x: 1 });
+    stop();
   });
 });

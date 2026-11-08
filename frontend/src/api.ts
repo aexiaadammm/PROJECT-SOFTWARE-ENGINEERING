@@ -212,6 +212,63 @@ export interface DispatchOverview {
 export const fetchDispatchOverview = (signal?: AbortSignal) =>
   getJson<DispatchOverview>('/api/dispatch/overview', signal);
 
+// --- Rapoartele ocupanților (anonime, neconfirmate) ---
+
+export type ReportType = 'SAFE' | 'NEED_HELP' | 'SMOKE_HERE' | 'ROUTE_BLOCKED';
+export type HelpReason = 'TRAPPED' | 'INJURED' | 'REDUCED_MOBILITY' | 'SMOKE_IN_ROOM';
+
+export interface ReportView {
+  id: number;
+  session_tag: string;
+  building_id: number;
+  floor_id: number;
+  room_id: number | null;
+  room_name: string | null;
+  pos: Point | null;
+  type: ReportType;
+  reasons: HelpReason[];
+  status: 'UNCONFIRMED';
+  at: string;
+}
+
+/** Holurile raportate ca blocate pe un etaj (GET /api/occupants/blocked și /topic/floor/{id}/reports). */
+export interface BlockedRooms {
+  floor_id: number;
+  rooms: { room_id: number; room_name: string; reports: number; cost_factor: number; last_at: string }[];
+}
+
+/** Ocupanții unei clădiri, pentru dispecerat (/topic/building/{id}/occupants). */
+export interface OccupantsUpdate {
+  building_id: number;
+  at: string;
+  report: ReportView | null;
+  emergencies: ReportView[];
+  safe_count: number;
+  hazards: ReportView[];
+}
+
+export function sendOccupantReport(
+  sessionId: string,
+  floorId: number,
+  start: RouteStart | null,
+  type: ReportType,
+  reasons: HelpReason[] = [],
+) {
+  const place = !start ? {} : 'roomId' in start ? { roomId: start.roomId } : { x: start.x, y: start.y };
+  return postJson<ReportView>('/api/occupants/reports', {
+    sessionId,
+    floorId,
+    type,
+    ...place,
+    ...(reasons.length > 0 ? { reasons } : {}),
+  });
+}
+
+export const fetchBlocked = (floorId: number, signal?: AbortSignal) =>
+  getJson<BlockedRooms>(`/api/occupants/blocked?floorId=${floorId}`, signal);
+export const fetchBuildingOccupants = (buildingId: number, signal?: AbortSignal) =>
+  getJson<OccupantsUpdate>(`/api/dispatch/buildings/${buildingId}/occupants`, signal);
+
 /** Adresa STOMP a backend-ului (același server ca API-ul, schema ws/wss). */
 export const WS_URL = `${API_URL.replace(/^http/, 'ws')}/ws`;
 

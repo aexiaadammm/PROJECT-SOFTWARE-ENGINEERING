@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   errorMessage,
+  fetchBlocked,
   fetchBuilding,
   fetchFireState,
   fetchFloor,
@@ -10,6 +11,7 @@ import {
   resetFire,
   startFire,
   stopFire,
+  type BlockedRooms,
   type Building,
   type EvacRoute,
   type FireState,
@@ -20,8 +22,9 @@ import {
   type RouteStart,
 } from '../api';
 import FloorPlanPreview from '../components/FloorPlanPreview';
+import OccupantActions from '../components/OccupantActions';
 import { useAuth } from '../auth';
-import { subscribeFloor, type SocketStatus } from '../fireSocket';
+import { subscribeTopics, type SocketStatus } from '../fireSocket';
 import {
   blockedOnOldRoute,
   fireKey,
@@ -29,6 +32,7 @@ import {
   isFireState,
   nearestFire,
   roomAt,
+  roomsAlong,
   routeChanged,
   type AreaIndex,
 } from '../fireGeo';
@@ -69,12 +73,10 @@ export function changedRouteAlert(
   next: EvacRoute,
   fire: FireState | null,
   areas: AreaIndex,
+  reported: BlockedRooms | null = null,
 ): RouteAlert | null {
   const detail = `Noua rută: ${next.exit.label} — ${Math.round(next.length_m)} m. Urmează linia verde.`;
   const anyFire = (fire?.rooms ?? []).some((r) => r.state !== 'CLEAR');
-  if (!anyFire) {
-    return { kind: 'info', title: 'Drum actualizat — simularea a fost oprită și resetată', detail };
-  }
   const blocked = blockedOnOldRoute(old, fire, areas);
   if (blocked.names.length > 0 && blocked.level === 'FIRE') {
     return { kind: 'danger', title: `Drum schimbat — focul a blocat ${names(blocked.names)}`, detail };
@@ -82,8 +84,21 @@ export function changedRouteAlert(
   if (blocked.names.length > 0) {
     return { kind: 'danger', title: `Drum schimbat — fum pe drumul vechi (${names(blocked.names)})`, detail };
   }
-  if (old.exit.id === next.exit.id) return null;
+  // Drum blocat raportat de alți ocupanți pe drumul vechi (fără camera de start).
   const startRoomId = old.points.length > 0 ? roomAt(areas, old.points[0]) : null;
+  const along = new Set(roomsAlong(areas, old.points).filter((id) => id !== startRoomId));
+  const reportedOnRoute = (reported?.rooms ?? []).filter((r) => along.has(r.room_id)).map((r) => r.room_name);
+  if (reportedOnRoute.length > 0) {
+    return {
+      kind: 'danger',
+      title: `Drum schimbat — alți ocupanți au raportat drum blocat în ${names(reportedOnRoute)}`,
+      detail: `${detail} Raportul nu e confirmat încă de pompieri.`,
+    };
+  }
+  if (!anyFire && (reported?.rooms ?? []).length === 0) {
+    return { kind: 'info', title: 'Drum actualizat — simularea a fost oprită și resetată', detail };
+  }
+  if (old.exit.id === next.exit.id) return null;
   const startRoom = fire?.rooms.find((r) => r.id === startRoomId && r.state !== 'CLEAR');
   if (startRoom) {
     return { kind: 'danger', title: `Drum schimbat — focul e chiar în camera ta (${startRoom.name})`, detail };
@@ -131,7 +146,8 @@ function defaultFloor(floors: FloorSummary[]): FloorSummary | undefined {
 
 export default function BuildingPage() {
   // Panoul de simulare e doar pentru administrator (și backend-ul îl permite doar lui).
-  const isAdmin = useAuth().session?.role === 'ADMIN';
+  const role = useAuth().session?.role ?? 'OCCUPANT';
+  const isAdmin = role === 'ADMIN';
   const { id = '' } = useParams();
   const [params, setParams] = useSearchParams();
   const [building, setBuilding] = useState<Building | null>(null);
@@ -150,6 +166,7 @@ export default function BuildingPage() {
   const [events, setEvents] = useState<FireState['new_events']>([]);
   const [simBusy, setSimBusy] = useState(false);
   const [simError, setSimError] = useState<string | null>(null);
+  const [blocked, setBlocked] = useState<BlockedRooms | null>(null);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -190,6 +207,14 @@ export default function BuildingPage() {
     setFire(null);
     setEvents([]);
     setSimError(null);
+    setBlocked(null);
+    fetchBlocked(selectedId, ctrl.signal)
+      .then((b) => {
+        if (b && Array.isArray(b.rooms)) setBlocked((cur) => cur ?? b);
+      })
+      .catch(() => {
+        /* fără rapoarte */
+      });
     fetchRoomAreas(selectedId, ctrl.signal)
       .then((a) => setAreas(indexAreas(a)))
       .catch(() => {
@@ -205,13 +230,21 @@ export default function BuildingPage() {
     return () => ctrl.abort();
   }, [selectedId]);
 
-  // Actualizări live pe /topic/floor/{id}.
+  // Actualizări live: focul (/topic/floor/{id}) și holurile raportate ca blocate (/topic/floor/{id}/reports).
   useEffect(() => {
     if (selectedId === undefined) return;
-    return subscribeFloor(
-      selectedId,
-      (s) => {
-        if (!isFireState(s) || s.floor_id !== selectedId) return;
+    const fireTopic = `/topic/floor/${selectedId}`;
+    const reportsTopic = `${fireTopic}/reports`;
+    return subscribeTopics(
+      [fireTopic, reportsTopic],
+      (destination, body) => {
+        if (destination === reportsTopic) {
+          const b = body as BlockedRooms;
+          if (b && b.floor_id === selectedId && Array.isArray(b.rooms)) setBlocked(b);
+          return;
+        }
+        if (!isFireState(body) || body.floor_id !== selectedId) return;
+        const s = body;
         setFire(s);
         if (s.status === 'NONE') setEvents([]);
         else if (s.new_events.length > 0) setEvents((cur) => addEvents(cur, s.new_events));
@@ -221,6 +254,10 @@ export default function BuildingPage() {
   }, [selectedId]);
 
   const fk = fireKey(fire);
+  // Ruta se recalculează și când se schimbă holurile raportate ca blocate (de alți ocupanți).
+  const bk = (blocked?.rooms ?? []).map((r) => `${r.room_id}:${r.reports}`).join(',');
+  const blockedRef = useRef<BlockedRooms | null>(blocked);
+  blockedRef.current = blocked;
   const lastRequest = useRef<{ pick: Pick; floor: number } | null>(null);
   const routeRef = useRef<EvacRoute | null>(null);
   const fireRef = useRef<FireState | null>(null);
@@ -255,7 +292,7 @@ export default function BuildingPage() {
       .then((r) => {
         if (old && routeChanged(old, r)) {
           setPreviousRoute(old);
-          setAlert(changedRouteAlert(old, r, fireRef.current, areasRef.current));
+          setAlert(changedRouteAlert(old, r, fireRef.current, areasRef.current, blockedRef.current));
         }
         setRoute(r);
         setRouteError(null);
@@ -272,7 +309,7 @@ export default function BuildingPage() {
         setRouteLoading(false);
       });
     return () => ctrl.abort();
-  }, [pick, selectedId, fk]);
+  }, [pick, selectedId, fk, bk]);
 
   // Ruta veche se estompează, apoi dispare.
   useEffect(() => {
@@ -531,6 +568,7 @@ export default function BuildingPage() {
                       start={pick?.point ?? null}
                       fire={fire}
                       areas={areas}
+                      blocked={(blocked?.rooms ?? []).map((r) => r.room_id)}
                       onPick={pickOnPlan}
                     />
                   </>
@@ -539,6 +577,14 @@ export default function BuildingPage() {
             </div>
           )}
         </>
+      )}
+      {/* Ocupantul: butoanele mari, mereu vizibile cât timp e un incendiu pe etaj. */}
+      {plan && role === 'OCCUPANT' && status !== 'NONE' && selectedId !== undefined && (
+        <OccupantActions
+          floorId={selectedId}
+          start={pick?.start ?? null}
+          placeLabel={pick ? (roomLabel ?? 'punctul ales pe plan') : null}
+        />
       )}
     </main>
   );

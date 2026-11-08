@@ -42,15 +42,23 @@ export function decodeFrames(data: string): Frame[] {
     });
 }
 
+export interface SubscribeOptions {
+  url?: string;
+  /** Antete pentru cadrul CONNECT (ex. Authorization: Bearer ... pentru topicurile dispeceratului). */
+  headers?: Record<string, string>;
+}
+
 /**
- * Ascultă starea focului de pe un etaj. Întoarce funcția de oprire (închide legătura, fără reconectare).
+ * Ascultă mai multe topicuri pe aceeași legătură. {@code onMessage} primește destinația și corpul JSON.
+ * Întoarce funcția de oprire (închide legătura, fără reconectare).
  */
-export function subscribeFloor(
-  floorId: number,
-  onState: (s: FireState) => void,
+export function subscribeTopics(
+  topics: string[],
+  onMessage: (destination: string, body: unknown) => void,
   onStatus: (s: SocketStatus) => void = () => {},
-  url: string = WS_URL,
+  options: SubscribeOptions = {},
 ): () => void {
+  const url = options.url ?? WS_URL;
   let ws: WebSocket | null = null;
   let stopped = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -65,19 +73,24 @@ export function subscribeFloor(
     }
     const socket = ws;
     socket.onopen = () => {
-      socket.send(encodeFrame('CONNECT', { 'accept-version': '1.2', host: 'localhost', 'heart-beat': '0,0' }));
+      socket.send(
+        encodeFrame('CONNECT', { 'accept-version': '1.2', host: 'localhost', 'heart-beat': '0,0', ...options.headers }),
+      );
     };
     socket.onmessage = (ev: MessageEvent) => {
       for (const frame of decodeFrames(String(ev.data))) {
         if (frame.command === 'CONNECTED') {
-          socket.send(encodeFrame('SUBSCRIBE', { id: `floor-${floorId}`, destination: `/topic/floor/${floorId}` }));
+          topics.forEach((t, i) => socket.send(encodeFrame('SUBSCRIBE', { id: `sub-${i}`, destination: t })));
           onStatus('live');
         } else if (frame.command === 'MESSAGE') {
           try {
-            onState(JSON.parse(frame.body) as FireState);
+            onMessage(frame.headers.destination ?? '', JSON.parse(frame.body));
           } catch {
             /* mesaj stricat: îl ignorăm */
           }
+        } else if (frame.command === 'ERROR') {
+          // Ex. abonare refuzată (rol fără drept): serverul închide legătura; reîncercăm, poate s-a schimbat tokenul.
+          onStatus('offline');
         }
       }
     };
@@ -102,4 +115,14 @@ export function subscribeFloor(
     clearTimeout(retry);
     if (ws && ws.readyState <= 1) ws.close();
   };
+}
+
+/** Starea focului de pe un etaj (/topic/floor/{id}). */
+export function subscribeFloor(
+  floorId: number,
+  onState: (s: FireState) => void,
+  onStatus: (s: SocketStatus) => void = () => {},
+  url: string = WS_URL,
+): () => void {
+  return subscribeTopics([`/topic/floor/${floorId}`], (_d, body) => onState(body as FireState), onStatus, { url });
 }

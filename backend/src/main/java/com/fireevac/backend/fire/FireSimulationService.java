@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessageSendingOperations;
@@ -31,7 +32,7 @@ import com.fireevac.backend.route.FloorGeometry.Place;
 import com.fireevac.backend.route.Hazard;
 import com.fireevac.backend.route.NavGraphCache;
 import com.fireevac.backend.route.Pt;
-import com.fireevac.backend.route.RoomHazards;
+import com.fireevac.backend.route.RoomCostSource;
 import com.fireevac.backend.route.RoomMap;
 
 import jakarta.annotation.PreDestroy;
@@ -41,10 +42,10 @@ import jakarta.annotation.PreDestroy;
  * La pornire, camera aleasă se umple de fum; apoi, la fiecare {@code fireevac.fire.step-seconds} secunde, focul
  * avansează după {@link FireSpread}. Fiecare schimbare devine un eveniment al detectorului din cameră (salvat în DB)
  * și starea etajului se trimite pe WebSocket la /topic/floor/{floorId}. Rutele de evacuare citesc starea prin
- * {@link RoomHazards}.
+ * {@link RoomCostSource}. Resetarea anunță {@link FireResetEvent}.
  */
 @Service
-public class FireSimulationService implements RoomHazards {
+public class FireSimulationService implements RoomCostSource {
 
 	public static final String TOPIC = "/topic/floor/";
 
@@ -75,6 +76,7 @@ public class FireSimulationService implements RoomHazards {
 	private final NavGraphCache graphs;
 	private final FireStore store;
 	private final SimpMessageSendingOperations messaging;
+	private final ApplicationEventPublisher events;
 	private final int stepSeconds;
 	private final ScheduledExecutorService scheduler;
 	private final Map<Long, FloorFire> fires = new ConcurrentHashMap<>();
@@ -82,13 +84,14 @@ public class FireSimulationService implements RoomHazards {
 	private final Object lock = new Object();
 
 	public FireSimulationService(NavGraphCache graphs, FireStore store, SimpMessageSendingOperations messaging,
-			@Value("${fireevac.fire.step-seconds:5}") int stepSeconds) {
+			ApplicationEventPublisher events, @Value("${fireevac.fire.step-seconds:5}") int stepSeconds) {
 		if (stepSeconds < 1) {
 			throw new IllegalArgumentException("fireevac.fire.step-seconds trebuie să fie cel puțin 1");
 		}
 		this.graphs = graphs;
 		this.store = store;
 		this.messaging = messaging;
+		this.events = events;
 		this.stepSeconds = stepSeconds;
 		this.scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
 			Thread t = new Thread(r, "fire-simulation");
@@ -193,6 +196,7 @@ public class FireSimulationService implements RoomHazards {
 				store.endIncident(fire.incident.getId(), Status.RESET, now);
 				log.info("Incendiu SIMULAT {} resetat pe etajul {}", fire.incident.getId(), floorId);
 			}
+			events.publishEvent(new FireResetEvent(floorId));
 			return publish(floorId, clearState(floorId, rooms, now));
 		}
 	}
@@ -219,10 +223,17 @@ public class FireSimulationService implements RoomHazards {
 		return store.events(incidentId);
 	}
 
-	@Override
+	/** Starea camerelor atinse de foc pe etaj (camerele libere lipsesc). */
 	public Map<Long, Hazard> roomHazards(long floorId) {
 		FloorFire fire = fires.get(floorId);
 		return fire == null ? Map.of() : Map.copyOf(fire.levels);
+	}
+
+	@Override
+	public Map<Long, Double> roomCostFactors(long floorId) {
+		Map<Long, Double> out = new java.util.HashMap<>();
+		roomHazards(floorId).forEach((room, h) -> out.put(room, h.costFactor()));
+		return out;
 	}
 
 	/** Etajul reimportat: camerele vechi nu mai există, deci și incendiul lor se încheie. */

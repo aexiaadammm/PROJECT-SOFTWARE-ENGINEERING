@@ -1,10 +1,10 @@
 package com.fireevac.backend.route;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -16,18 +16,19 @@ import com.fireevac.backend.route.RouteFinder.NoRouteException;
 import com.fireevac.backend.route.RouteFinder.Route;
 
 /**
- * Rute de evacuare pe graful din {@link NavGraphCache}. Dacă pe etaj e un incendiu (simulat), ruta ține cont de el:
- * camerele cu foc sunt blocate, cele cu fum sau căldură sunt ocolite când se poate.
+ * Rute de evacuare pe graful din {@link NavGraphCache}. Ruta ține cont de costurile pe camere din toate sursele
+ * ({@link RoomCostSource}): focul simulat (camerele cu foc sunt blocate, cele cu fum sau căldură ocolite când se
+ * poate) și rapoartele ocupanților („drum blocat” face holul mai „scump”).
  */
 @Service
 public class RouteService {
 
 	private final NavGraphCache graphs;
-	private final ObjectProvider<RoomHazards> hazards;
+	private final List<RoomCostSource> sources;
 
-	public RouteService(NavGraphCache graphs, ObjectProvider<RoomHazards> hazards) {
+	public RouteService(NavGraphCache graphs, List<RoomCostSource> sources) {
 		this.graphs = graphs;
-		this.hazards = hazards;
+		this.sources = sources;
 	}
 
 	public RouteDto fromRoom(long floorId, long roomId, List<BlockedZone> zones) {
@@ -48,9 +49,11 @@ public class RouteService {
 	}
 
 	private HazardMap hazardMap(long floorId, FloorNav nav) {
-		RoomHazards source = hazards.getIfAvailable();
-		Map<Long, Hazard> byRoom = source == null ? Map.of() : source.roomHazards(floorId);
-		return nav.rooms().hazards(byRoom);
+		Map<Long, Double> factors = new HashMap<>();
+		for (RoomCostSource source : sources) {
+			source.roomCostFactors(floorId).forEach((room, f) -> factors.merge(room, f, (a, b) -> a * b));
+		}
+		return nav.rooms().costs(factors);
 	}
 
 	private static Route run(Supplier<Route> search) {

@@ -20,6 +20,8 @@ interface Props {
   fire?: FireState | null;
   /** Suprafețele camerelor (GET /api/floors/{id}/room-areas). */
   areas?: AreaIndex;
+  /** Camerele (holurile) raportate de ocupanți ca „drum blocat” (neconfirmat). */
+  blocked?: number[];
   /** Click pe plan: camera de lângă click, dacă există, altfel doar punctul. */
   onPick?: (p: Point, room: Room | null) => void;
 }
@@ -32,7 +34,7 @@ const routeKey = (r: EvacRoute) => `${r.exit.id}:${r.points.join(';')}`;
  * Plan 2D: pereți, camere colorate după focul simulat, ieșiri numerotate și ruta de evacuare.
  * Coordonate în metri, y în sus.
  */
-export default function FloorPlanPreview({ plan, route, previousRoute, start, fire, areas, onPick }: Props) {
+export default function FloorPlanPreview({ plan, route, previousRoute, start, fire, areas, blocked, onPick }: Props) {
   const [w, h] = plan.size_m ?? [0, 0];
 
   const wallPath = useMemo(
@@ -95,6 +97,25 @@ export default function FloorPlanPreview({ plan, route, previousRoute, start, fi
             })}
           </g>
         )}
+        {blocked && blocked.length > 0 && (
+          <g className="plan__blocked-layer">
+            <defs>
+              <pattern id="blocked-hatch" width="0.6" height="0.6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                <rect width="0.6" height="0.6" className="plan__blocked-bg" />
+                <line x1="0" y1="0" x2="0" y2="0.6" className="plan__blocked-line" />
+              </pattern>
+            </defs>
+            {blocked.map((id) => {
+              const d = roomPaths.get(id);
+              const room = plan.rooms.find((r) => r.id === id);
+              const common = { className: 'plan__blocked', 'data-testid': `blocked-room-${id}`, fill: 'url(#blocked-hatch)' };
+              if (d) return <path key={id} d={d} {...common} />;
+              return room ? (
+                <circle key={id} cx={room.pos[0]} cy={h - room.pos[1]} r={FALLBACK_RADIUS_M} {...common} />
+              ) : null;
+            })}
+          </g>
+        )}
         <path d={wallPath} className="plan__walls" vectorEffect="non-scaling-stroke" />
         <g className="plan__rooms" aria-hidden="true">
           {plan.rooms.map((r) => (
@@ -151,6 +172,11 @@ export default function FloorPlanPreview({ plan, route, previousRoute, start, fi
             <span className="legend legend--heat" aria-hidden="true" /> Căldură
             <span className="legend legend--fire" aria-hidden="true" /> Foc
             <span className="legend legend--predicted" aria-hidden="true" /> Predicție
+          </>
+        )}
+        {blocked && blocked.length > 0 && (
+          <>
+            <span className="legend legend--blocked" aria-hidden="true" /> Drum blocat (raportat, neconfirmat)
           </>
         )}
         <span className="muted"> · {Math.round(w)} × {Math.round(h)} m</span>
