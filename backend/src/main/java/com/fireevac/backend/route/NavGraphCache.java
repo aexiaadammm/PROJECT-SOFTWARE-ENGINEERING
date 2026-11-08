@@ -16,6 +16,7 @@ import com.fireevac.backend.floor.Floor;
 import com.fireevac.backend.floor.FloorReplacedEvent;
 import com.fireevac.backend.floor.FloorRepository;
 import com.fireevac.backend.floor.element.Door;
+import com.fireevac.backend.floor.element.Entrance;
 import com.fireevac.backend.floor.element.Exit;
 import com.fireevac.backend.floor.element.FloorElementRepository;
 import com.fireevac.backend.floor.element.Room;
@@ -33,8 +34,8 @@ import com.fireevac.backend.route.FloorGeometry.Segment;
 @Component
 public class NavGraphCache {
 
-	/** Graful unui etaj și camerele lui. */
-	public record FloorNav(NavGraph graph, RoomMap rooms) {
+	/** Graful unui etaj, camerele lui și intrările pentru pompieri (marcate în plan). */
+	public record FloorNav(NavGraph graph, RoomMap rooms, List<Place> entrances) {
 	}
 
 	private static final Logger log = LoggerFactory.getLogger(NavGraphCache.class);
@@ -63,7 +64,11 @@ public class NavGraphCache {
 		RoomMap rooms = RoomMap.build(geometry, g);
 		log.info("Graf de navigare pentru etajul {} ({}): {} noduri, {} muchii, {} camere, {} ms", floorId,
 				f.getName(), g.nodeCount(), g.edgeCount(), rooms.rooms().size(), (System.nanoTime() - t0) / 1_000_000);
-		FloorNav nav = new FloorNav(g, rooms);
+		List<Place> entrances = elements.findByFloorId(Entrance.class, f.getId())
+			.stream()
+			.map(e -> new Place(e.getId(), e.getBlock(), new Pt(e.getX(), e.getY())))
+			.toList();
+		FloorNav nav = new FloorNav(g, rooms, entrances);
 		cache.put(floorId, nav);
 		return nav;
 	}

@@ -1,12 +1,17 @@
+import type { HelpReason } from './api';
 import {
   blockedOnOldRoute,
   distToRect,
   fireKey,
   indexAreas,
   nearestFire,
+  predictedRooms,
+  replayLevels,
   roomAt,
   roomsAlong,
   routeChanged,
+  sortEmergencies,
+  spreadArrows,
 } from './fireGeo';
 import { areasFloor10, fireState, routeFrom103ToExit2, routeFrom103ViaHol } from './test/fixtures';
 
@@ -53,5 +58,68 @@ describe('fireGeo', () => {
     expect(fireKey(fireState({ 101: 'HEAT' }))).toBe('101:HEAT');
     // Doar predicția sau pasul nu schimbă cheia (ruta nu se recalculează degeaba).
     expect(fireKey(fireState({ 101: 'HEAT' }, { step: 3 }, [102]))).toBe('101:HEAT');
+  });
+});
+
+describe('fireGeo — dispecerat', () => {
+  const neighbours = new Map([
+    [101, [102, 103]],
+    [102, [101]],
+    [103, [101]],
+  ]);
+
+  it('reface starea camerelor la un pas din replay', () => {
+    const events = [
+      { id: 1, step: 0, room_id: 101, type: 'SMOKE' as const },
+      { id: 2, step: 1, room_id: 101, type: 'HEAT' as const },
+      { id: 3, step: 2, room_id: 101, type: 'FIRE' as const },
+      { id: 4, step: 3, room_id: 102, type: 'SMOKE' as const },
+    ];
+    expect([...replayLevels(events, 0)]).toEqual([[101, 'SMOKE']]);
+    expect([...replayLevels(events, 2)]).toEqual([[101, 'FIRE']]);
+    expect([...replayLevels(events, 3)]).toEqual([
+      [101, 'FIRE'],
+      [102, 'SMOKE'],
+    ]);
+  });
+
+  it('predicția și săgețile merg din camerele atinse spre vecinii neatinși', () => {
+    const levels = new Map([
+      [101, 'FIRE'],
+      [102, 'SMOKE'],
+    ]);
+    expect([...predictedRooms(levels, neighbours)]).toEqual([103]);
+    const pos = new Map<number, [number, number]>([
+      [101, [5, 4]],
+      [102, [2, 6]],
+      [103, [8, 6]],
+    ]);
+    expect(spreadArrows(levels, neighbours, pos)).toEqual([{ from: [5, 4], to: [8, 6], fromId: 101, toId: 103 }]);
+  });
+
+  it('sortează cererile de ajutor după urgență, apoi după distanța până la foc', () => {
+    const fire = fireState({ 101: 'FIRE', 102: 'SMOKE' });
+    const person = (tag: string, room: number, pos: [number, number], reasons: HelpReason[], since: string) => ({
+      session_tag: tag,
+      room_id: room,
+      floor_id: 10,
+      pos,
+      reasons,
+      since,
+    });
+    const sorted = sortEmergencies(
+      [
+        person('mobil', 103, [8, 6], ['REDUCED_MOBILITY'], '2026-11-08T10:00:00Z'),
+        person('blocat', 102, [2, 6], ['TRAPPED'], '2026-11-08T10:05:00Z'),
+        person('departe', 103, [9.5, 7.5], [], '2026-11-08T10:01:00Z'),
+        person('aproape', 103, [7.2, 5.2], [], '2026-11-08T10:02:00Z'),
+      ],
+      fire,
+      areas,
+    );
+    // Fum în cameră + „blocat” e primul; la urgență egală, cel mai aproape de foc.
+    expect(sorted.map((p) => p.session_tag)).toEqual(['blocat', 'mobil', 'aproape', 'departe']);
+    expect(sorted[0].urgency).toBeGreaterThan(sorted[1].urgency);
+    expect(sorted[2].fireDistM!).toBeLessThan(sorted[3].fireDistM!);
   });
 });

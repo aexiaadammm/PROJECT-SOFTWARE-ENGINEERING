@@ -149,6 +149,35 @@ class RouteWithFireTest {
 			.hasMessageContaining("Focul");
 	}
 
+	@Test
+	void rescueRouteFromAnEntranceAvoidsTheFire() {
+		// Pompierii intră pe la est (20, 5) spre o persoană din M; holul de vest arde.
+		RouteFinder.Path p = RouteFinder.between(graph, new Pt(20, 5), new Pt(10, 8.5), List.of(),
+				rooms.hazards(Map.of(HV, Hazard.FIRE)));
+
+		assertThat(p.points().get(0)).isEqualTo(new Pt(20, 5));
+		assertThat(p.points().get(p.points().size() - 1)).isEqualTo(new Pt(10, 8.5));
+		assertThat(p.lengthM()).isBetween(10.0, 16.0);
+		assertNotThrough(new Route(p.points(), p.lengthM(), 0, null), HV);
+	}
+
+	@Test
+	void rescueReachesAPersonInABurningRoomButNotThroughOtherFire() {
+		// Persoana e chiar în camera care arde: camera destinației nu e blocată.
+		RouteFinder.Path p = RouteFinder.between(graph, new Pt(20, 5), new Pt(10, 8.5), List.of(),
+				rooms.hazards(Map.of(M, Hazard.FIRE)));
+		assertThat(p.points()).isNotEmpty();
+
+		// Intrarea din vest e în holul care arde: nu e bună.
+		assertThatThrownBy(() -> RouteFinder.between(graph, new Pt(0, 5), new Pt(10, 8.5), List.of(),
+				rooms.hazards(Map.of(HV, Hazard.FIRE)))).isInstanceOf(NoRouteException.class)
+			.hasMessageContaining("Intrarea aleasă e într-o zonă cu foc");
+		// Spre A se ajunge doar prin holul de vest: dacă arde, nu există drum.
+		assertThatThrownBy(() -> RouteFinder.between(graph, new Pt(20, 5), new Pt(3, 8.5), List.of(),
+				rooms.hazards(Map.of(HV, Hazard.FIRE)))).isInstanceOf(NoRouteException.class)
+			.hasMessageContaining("Focul taie toate drumurile");
+	}
+
 	/** Niciun punct de pe rută (eșantionat la 10 cm) nu e în camera dată. */
 	private static void assertNotThrough(Route r, long roomId) {
 		List<Pt> pts = r.points();

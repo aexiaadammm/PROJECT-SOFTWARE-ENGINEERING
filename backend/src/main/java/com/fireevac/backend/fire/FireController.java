@@ -60,6 +60,12 @@ public class FireController {
 		return service.state(floorId);
 	}
 
+	@GetMapping("/incidents")
+	@Operation(summary = "Ultimele incendii (simulate) de pe un etaj, cele mai noi primele (pentru replay)")
+	public List<FireDtos.Incident> incidents(@RequestParam long floorId) {
+		return service.incidents(floorId);
+	}
+
 	@GetMapping("/{incidentId}/events")
 	@Operation(summary = "Toate evenimentele unui incendiu, în ordine (pentru replay)")
 	public List<FireDtos.Event> events(@PathVariable long incidentId) {

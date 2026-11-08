@@ -292,6 +292,128 @@ public final class RouteFinder {
 		return true;
 	}
 
+	/** Un drum între două puncte oarecare (ruta de intervenție a pompierilor). */
+	public record Path(List<Pt> points, double lengthM) {
+	}
+
+	/**
+	 * Drumul cel mai sigur între două puncte de pe plan (ex. de la o intrare până la o persoană care cere ajutor), cu
+	 * aceleași costuri ca la evacuare: camerele cu foc sunt blocate, fumul și căldura ocolite când se poate. Camera
+	 * destinației nu e blocată (pompierul trebuie să ajungă la om), dar camera de pornire da: o intrare aflată în foc
+	 * nu e bună. Ambele capete pot sta în grosimea peretelui (intrările sunt desenate acolo).
+	 */
+	static Path between(NavGraph g, Pt from, Pt to, List<BlockedZone> zones, HazardMap allHazards) {
+		HazardMap hazards = allHazards.leavingFrom(nearest(g, to));
+		int fromRef = nearest(g, from);
+		int toRef = nearest(g, to);
+		double fFrom = fromRef >= 0 ? hazards.factor(fromRef) : 1.0;
+		double fTo = toRef >= 0 ? hazards.factor(toRef) : 1.0;
+		if (Double.isInfinite(fFrom)) {
+			throw new NoRouteException("Intrarea aleasă e într-o zonă cu foc; alege altă intrare.");
+		}
+		int n = g.nodes.length;
+		int s = n;
+		int t = n + 1;
+		List<Integer> fromNeighbours = endpointNeighbours(g, from, zones);
+		List<Integer> toNeighbours = endpointNeighbours(g, to, zones);
+		if (fromNeighbours.isEmpty()) {
+			throw new NoRouteException("Intrarea aleasă nu e legată de spațiul liber din plan.");
+		}
+		if (toNeighbours.isEmpty()) {
+			throw new NoRouteException("Locul persoanei nu e într-un spațiu accesibil de pe plan.");
+		}
+		boolean[] isToNeighbour = new boolean[n];
+		for (int v : toNeighbours) {
+			isToNeighbour[v] = true;
+		}
+		Pt[] goal = { to };
+		double[] dist = new double[n + 2];
+		int[] parent = new int[n + 2];
+		boolean[] done = new boolean[n + 2];
+		Arrays.fill(dist, Double.POSITIVE_INFINITY);
+		Arrays.fill(parent, -1);
+		dist[s] = 0;
+		PriorityQueue<double[]> open = new PriorityQueue<>((x, y) -> Double.compare(x[0], y[0]));
+		open.add(new double[] { from.dist(to), s });
+		while (!open.isEmpty()) {
+			int u = (int) open.poll()[1];
+			if (done[u]) {
+				continue;
+			}
+			done[u] = true;
+			if (u == t) {
+				return buildPath(g, from, to, s, t, parent, zones, hazards, fFrom, fTo);
+			}
+			if (u == s) {
+				for (int v : fromNeighbours) {
+					relax(g, u, v, from.dist(g.nodes[v]), fFrom, dist, parent, done, open, goal, zones, hazards, true);
+				}
+				continue;
+			}
+			double fu = hazards.factor(u);
+			for (int e = g.adjStart[u]; e < g.adjStart[u + 1]; e++) {
+				relax(g, u, g.adjTo[e], g.adjLen[e], fu, dist, parent, done, open, goal, zones, hazards, false);
+			}
+			if (isToNeighbour[u]) {
+				double nd = dist[u] + g.nodes[u].dist(to) * (fu + fTo) / 2;
+				if (nd < dist[t]) {
+					dist[t] = nd;
+					parent[t] = u;
+					open.add(new double[] { nd, t });
+				}
+			}
+		}
+		throw new NoRouteException(allHazards.isEmpty() && zones.isEmpty()
+				? "Nu am găsit drum de la intrarea aleasă până la persoană fără a trece prin pereți."
+				: "Focul taie toate drumurile de la intrarea aleasă până la persoană; încearcă altă intrare.");
+	}
+
+	/** Nodurile vizibile din jurul unui capăt virtual (poate sta în grosimea peretelui, ca o ieșire). */
+	private static List<Integer> endpointNeighbours(NavGraph g, Pt p, List<BlockedZone> zones) {
+		List<Integer> out = new ArrayList<>();
+		for (int j : g.nodesNear(p, NavGraph.SPECIAL_RADIUS)) {
+			Pt[] snap = { p, g.kinds[j].snaps() ? g.nodes[j] : null };
+			if (!g.walls.blocked(p, g.nodes[j], snap, NavGraph.SNAP) && !hitsAny(zones, p, g.nodes[j])) {
+				out.add(j);
+			}
+		}
+		return out;
+	}
+
+	private static Path buildPath(NavGraph g, Pt from, Pt to, int s, int t, int[] parent, List<BlockedZone> zones,
+			HazardMap hazards, double fFrom, double fTo) {
+		List<Integer> ids = new ArrayList<>();
+		for (int v = t; v != -1; v = parent[v]) {
+			ids.add(v);
+			if (v == s) {
+				break;
+			}
+		}
+		Collections.reverse(ids);
+		List<Pt> raw = new ArrayList<>(ids.size());
+		List<Boolean> snaps = new ArrayList<>(ids.size());
+		double[] factors = new double[ids.size()];
+		for (int k = 0; k < ids.size(); k++) {
+			int id = ids.get(k);
+			if (id == s || id == t) {
+				raw.add(id == s ? from : to);
+				snaps.add(true);
+				factors[k] = id == s ? fFrom : fTo;
+			}
+			else {
+				raw.add(g.nodes[id]);
+				snaps.add(g.kinds[id].snaps());
+				factors[k] = hazards.factor(id);
+			}
+		}
+		List<Pt> points = smooth(g, raw, snaps, zones, hazards, factors);
+		double length = 0;
+		for (int i = 1; i < points.size(); i++) {
+			length += points.get(i - 1).dist(points.get(i));
+		}
+		return new Path(List.copyOf(points), length);
+	}
+
 	private static boolean inAny(List<BlockedZone> zones, Pt p) {
 		for (BlockedZone z : zones) {
 			if (z.contains(p)) {

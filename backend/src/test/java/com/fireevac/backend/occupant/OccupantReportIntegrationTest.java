@@ -210,6 +210,88 @@ class OccupantReportIntegrationTest {
 	}
 
 	@Test
+	void eachOccupantHasAStatusAndLastKnownPlace() throws Exception {
+		String carol = UUID.randomUUID().toString();
+		report(alice, "NEED_HELP", "A", "[\"TRAPPED\"]");
+		report(bob, "NEED_HELP", "M", null);
+		report(bob, "SAFE", null, null);
+		report(carol, "SMOKE_HERE", "HOL EST", null);
+
+		String body = occupants().andReturn().getResponse().getContentAsString();
+		Map<String, JsonNode> byTag = new HashMap<>();
+		for (JsonNode o : json.readTree(body).get("occupants")) {
+			byTag.put(o.get("session_tag").asText(), o);
+		}
+		assertThat(byTag).hasSize(3);
+		JsonNode a = byTag.get(alice.substring(0, 8));
+		assertThat(a.get("status").asText()).isEqualTo("NEED_HELP");
+		assertThat(a.get("room_name").asText()).isEqualTo("A");
+		assertThat(a.get("reasons").get(0).asText()).isEqualTo("TRAPPED");
+		assertThat(a.get("pos").get(0).asDouble()).isEqualTo(3.0);
+		// Bob a anunțat „în siguranță” fără loc: rămâne locul cunoscut din cererea de ajutor.
+		JsonNode b = byTag.get(bob.substring(0, 8));
+		assertThat(b.get("status").asText()).isEqualTo("SAFE");
+		assertThat(b.get("room_name").asText()).isEqualTo("M");
+		assertThat(b.get("reasons")).isEmpty();
+		JsonNode c = byTag.get(carol.substring(0, 8));
+		assertThat(c.get("status").asText()).isEqualTo("UNKNOWN");
+		assertThat(c.get("room_name").asText()).isEqualTo("HOL EST");
+	}
+
+	@Test
+	void rescueRouteFromAnEntryToAPersonAvoidsTheFire() throws Exception {
+		JsonNode plan = json.readTree(mvc.perform(get("/api/floors/{id}", floorId)).andReturn().getResponse().getContentAsString());
+		long east = plan.get("exits").get(1).get("id").asLong();
+		long west = plan.get("exits").get(0).get("id").asLong();
+		var asAdmin = user("admin").roles("ADMIN");
+		mvc.perform(post("/api/fire/start").with(asAdmin)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"floorId\":" + floorId + ",\"roomId\":" + rooms.get("HOL VEST") + "}")).andExpect(status().isCreated());
+		fire.step(floorId);
+		fire.step(floorId); // holul de vest arde
+
+		mvc.perform(rescue("EXIT", east, 10, 8.5).with(user("ff").roles("FIREFIGHTER")))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.entry.label").value("Ieșirea 2"))
+			.andExpect(jsonPath("$.entry.kind").value("EXIT"))
+			.andExpect(jsonPath("$.points[0][0]").value(20.0))
+			.andExpect(jsonPath("$.target[0]").value(10.0))
+			.andExpect(jsonPath("$.length_m").isNumber());
+		mvc.perform(rescue("EXIT", west, 10, 8.5).with(user("ff").roles("FIREFIGHTER")))
+			.andExpect(status().isUnprocessableEntity())
+			.andExpect(jsonPath("$.detail").value(containsString("zonă cu foc")));
+		mvc.perform(rescue("ENTRANCE", 999999, 10, 8.5).with(user("ff").roles("FIREFIGHTER"))).andExpect(status().isNotFound());
+		mvc.perform(rescue("EXIT", east, 10, 8.5)).andExpect(status().isUnauthorized());
+		mvc.perform(rescue("EXIT", east, 10, 8.5).with(user("o").roles("OCCUPANT"))).andExpect(status().isForbidden());
+	}
+
+	@Test
+	void incidentsAreListedForReplay() throws Exception {
+		var asAdmin = user("admin").roles("ADMIN");
+		mvc.perform(post("/api/fire/start").with(asAdmin)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"floorId\":" + floorId + ",\"roomId\":" + rooms.get("A") + "}"));
+
+		mvc.perform(get("/api/fire/incidents").param("floorId", String.valueOf(floorId)).with(user("ff").roles("FIREFIGHTER")))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$", hasSize(1)))
+			.andExpect(jsonPath("$[0].origin_room").value("A"))
+			.andExpect(jsonPath("$[0].status").value("RUNNING"));
+		mvc.perform(get("/api/fire/incidents").param("floorId", String.valueOf(floorId))).andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	void roomAreasListTheNeighbours() throws Exception {
+		String body = mvc.perform(get("/api/floors/{id}/room-areas", floorId)).andReturn().getResponse().getContentAsString();
+		Map<Long, JsonNode> byId = new HashMap<>();
+		for (JsonNode r : json.readTree(body).get("rooms")) {
+			byId.put(r.get("id").asLong(), r.get("neighbours"));
+		}
+		assertThat(byId.get(rooms.get("A")).toString()).isEqualTo("[" + rooms.get("HOL VEST") + "]");
+		assertThat(byId.get(rooms.get("C"))).isEmpty();
+	}
+
+	@Test
 	void dispatchListIsForStaffOnly() throws Exception {
 		mvc.perform(get("/api/dispatch/buildings/{id}/occupants", buildingId)).andExpect(status().isUnauthorized());
 		mvc.perform(get("/api/dispatch/buildings/{id}/occupants", buildingId).with(user("o").roles("OCCUPANT")))
@@ -240,6 +322,15 @@ class OccupantReportIntegrationTest {
 		}
 		body.append('}');
 		return mvc.perform(post("/api/occupants/reports").contentType(MediaType.APPLICATION_JSON).content(body.toString()));
+	}
+
+	private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder rescue(String kind, long id, double x,
+			double y) {
+		return get("/api/dispatch/route").param("floorId", String.valueOf(floorId))
+			.param("entryKind", kind)
+			.param("entryId", String.valueOf(id))
+			.param("x", String.valueOf(x))
+			.param("y", String.valueOf(y));
 	}
 
 	private ResultActions route(String room) throws Exception {

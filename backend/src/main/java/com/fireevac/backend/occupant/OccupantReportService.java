@@ -197,7 +197,44 @@ public class OccupantReportService implements RoomCostSource {
 			.toList();
 		int safe = (int) lastStatus.values().stream().filter(r -> r.getType() == Type.SAFE).count();
 		return new OccupantsUpdate(buildingId, Instant.now().truncatedTo(ChronoUnit.MILLIS), trigger, emergencies, safe,
-				hazards.subList(0, Math.min(HAZARDS_SHOWN, hazards.size())));
+				hazards.subList(0, Math.min(HAZARDS_SHOWN, hazards.size())), people(active));
+	}
+
+	/** Starea și ultimul loc cunoscut al fiecărui ocupant (rapoartele sunt în ordinea sosirii). */
+	static List<OccupantDtos.OccupantView> people(List<OccupantReport> active) {
+		Map<String, OccupantReport> lastStatus = new LinkedHashMap<>();
+		Map<String, OccupantReport> lastPlace = new HashMap<>();
+		Map<String, OccupantReport> last = new HashMap<>();
+		Map<String, Instant> helpSince = new HashMap<>();
+		for (OccupantReport r : active) {
+			String s = r.getSessionId();
+			lastStatus.putIfAbsent(s, null);
+			last.put(s, r);
+			if (r.getX() != null && r.getY() != null) {
+				lastPlace.put(s, r);
+			}
+			if (r.getType() == Type.SAFE) {
+				lastStatus.put(s, r);
+				helpSince.remove(s);
+			}
+			else if (r.getType() == Type.NEED_HELP) {
+				lastStatus.put(s, r);
+				helpSince.putIfAbsent(s, r.getCreatedAt());
+			}
+		}
+		List<OccupantDtos.OccupantView> out = new ArrayList<>();
+		lastStatus.forEach((s, st) -> {
+			OccupantReport place = lastPlace.get(s);
+			String status = st == null ? "UNKNOWN" : st.getType().name();
+			Instant since = st == null ? last.get(s).getCreatedAt()
+					: st.getType() == Type.NEED_HELP ? helpSince.get(s) : st.getCreatedAt();
+			List<Double> pos = place == null ? null : List.of(place.getX(), place.getY());
+			out.add(new OccupantDtos.OccupantView(OccupantDtos.tag(s), status, place == null ? null : place.getFloorId(),
+					place == null ? null : place.getRoomId(), place == null ? null : place.getRoomName(), pos,
+					st != null && st.getType() == Type.NEED_HELP ? st.getReasons() : java.util.Set.of(), since,
+					last.get(s).getCreatedAt()));
+		});
+		return out;
 	}
 
 	/** Exercițiul s-a încheiat pe etaj: rapoartele de acolo nu mai contează (rămân în DB ca istoric). */

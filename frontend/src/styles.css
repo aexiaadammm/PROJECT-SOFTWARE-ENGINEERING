@@ -1093,3 +1093,222 @@ body:has(.occupant-bar) .page {
   margin-left: auto;
   margin-right: auto;
 }
+
+/* --- Dispecerat: planul live, oamenii, ruta de intervenție --- */
+:root {
+  --rescue: #a78bfa; /* violet: ruta pompierilor, diferită de verdele evacuării */
+  --person-help: #ef4444;
+  --person-safe: #22c55e;
+  --person-unknown: #94a3b8;
+}
+.dispatch-grid {
+  display: grid;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+@media (min-width: 1000px) {
+  .dispatch-grid {
+    grid-template-columns: 320px minmax(0, 1fr);
+    align-items: start;
+  }
+}
+.dispatch-controls h3 {
+  margin: 1rem 0 0.375rem;
+  font-size: 1rem;
+}
+
+/* Sursa fiecărei informații. */
+.source {
+  display: inline-block;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  vertical-align: 1px;
+}
+.source--detector {
+  color: #fdba74;
+  border-color: #9a3412;
+}
+.source--report {
+  color: #cbd5e1;
+  border-color: #475569;
+  border-style: dashed;
+}
+.source--prediction {
+  color: #fca5a5;
+  border-color: #7f1d1d;
+  border-style: dotted;
+}
+.source--computed {
+  color: #c4b5fd;
+  border-color: #5b21b6;
+}
+
+/* Lista „Persoane care au nevoie de ajutor”. */
+.help-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+.help-item {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 0.75rem;
+  text-align: left;
+  padding: 0.625rem 0.875rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  border-left: 5px solid var(--person-help);
+  background: #2a0d0d;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.help-item[aria-pressed='true'] {
+  outline: 2px solid var(--rescue);
+  outline-offset: 1px;
+}
+.help-item__room {
+  font-weight: 800;
+  font-size: 1.0625rem;
+}
+.help-item__type {
+  font-weight: 600;
+}
+.help-item__since {
+  color: #fecaca;
+  font-variant-numeric: tabular-nums;
+}
+.help-item__danger,
+.help-item__dist {
+  font-size: 0.875rem;
+}
+.help-item__floor {
+  font-size: 0.8125rem;
+}
+
+/* Planul: săgeți de extindere (predicție), oameni, intrări, ruta de intervenție. */
+.plan__arrow {
+  stroke: var(--fire);
+  stroke-width: 0.18;
+  stroke-dasharray: 0.45 0.3;
+  opacity: 0.85;
+}
+.plan__arrow-head {
+  fill: var(--fire);
+}
+.plan__person {
+  stroke: #0b0d10;
+  stroke-width: 0.12;
+  cursor: pointer;
+}
+.plan__person--need_help {
+  fill: var(--person-help);
+}
+.plan__person--safe {
+  fill: var(--person-safe);
+}
+.plan__person--unknown {
+  fill: var(--person-unknown);
+}
+.plan__person--selected {
+  stroke: var(--rescue);
+  stroke-width: 0.25;
+}
+.plan__entrance {
+  fill: #1e1b4b;
+  stroke: var(--rescue);
+  stroke-width: 0.12;
+}
+.plan__entrance-label {
+  fill: var(--rescue);
+  font-size: 0.6px;
+  font-weight: 800;
+  text-anchor: middle;
+  dominant-baseline: central;
+  pointer-events: none;
+}
+.plan__rescue-casing {
+  fill: none;
+  stroke: #0b0d10;
+  stroke-width: 0.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.plan__rescue {
+  fill: none;
+  stroke: var(--rescue);
+  stroke-width: 0.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 0.3 0.5;
+  animation: route-flow 0.9s linear infinite;
+}
+.plan__rescue-start {
+  fill: none;
+  stroke: var(--rescue);
+  stroke-width: 0.25;
+}
+@media (prefers-reduced-motion: reduce) {
+  .plan__rescue {
+    animation: none;
+  }
+}
+.rescue-status {
+  margin-bottom: 0.75rem;
+  padding: 0.5rem 0.875rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--rescue);
+  background: #1a1433;
+}
+.rescue-status p {
+  margin: 0;
+}
+.rescue-status__title {
+  color: #ddd6fe;
+  font-size: 1.125rem;
+}
+.replay {
+  display: grid;
+  gap: 0.5rem;
+}
+.replay input[type='range'] {
+  width: 100%;
+  accent-color: var(--fire);
+}
+.replay-banner {
+  margin: 0 0 0.75rem;
+  padding: 0.5rem 0.875rem;
+  border-radius: var(--radius);
+  border: 1px dashed var(--heat);
+  background: #2a1606;
+}
+.dispatch-legend {
+  margin: 0.5rem 0 0;
+  font-size: 0.875rem;
+  line-height: 2;
+}
+.dispatch-legend .legend {
+  margin-left: 0.75rem;
+}
+.legend--person-help {
+  background: var(--person-help);
+}
+.legend--person-safe {
+  background: var(--person-safe);
+}
+.legend--person-unknown {
+  background: var(--person-unknown);
+}
+.legend--rescue {
+  background: var(--rescue);
+  border-radius: 3px;
+}

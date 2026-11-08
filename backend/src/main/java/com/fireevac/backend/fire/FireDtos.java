@@ -47,6 +47,17 @@ public final class FireDtos {
 			@Schema(description = "CLEAR, SMOKE, HEAT sau FIRE") String state) {
 	}
 
+	/** Un incendiu (simulat) din istoric. */
+	@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+	public record Incident(long id, long floorId, long originRoomId, String originRoom, int stepSeconds, String status,
+			Instant startedAt, Instant endedAt) {
+
+		static Incident of(FireIncident i) {
+			return new Incident(i.getId(), i.getFloorId(), i.getOriginRoomId(), i.getOriginRoom(), i.getStepSeconds(),
+					i.getStatus().name(), i.getStartedAt(), i.getEndedAt());
+		}
+	}
+
 	@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 	public record Event(long id, long incidentId, int step, Instant at,
 			@Schema(description = "SMOKE, HEAT sau FIRE") String type, long roomId, String roomName,

@@ -58,7 +58,7 @@ public class SecurityConfig {
 				.hasRole(Role.ADMIN.name())
 				.requestMatchers("/api/dispatch/**")
 				.hasAnyRole(Role.FIREFIGHTER.name(), Role.ADMIN.name())
-				.requestMatchers(HttpMethod.GET, "/api/fire/*/events")
+				.requestMatchers(HttpMethod.GET, "/api/fire/*/events", "/api/fire/incidents")
 				.hasAnyRole(Role.FIREFIGHTER.name(), Role.ADMIN.name())
 				.anyRequest()
 				.permitAll());
@@ -68,7 +68,8 @@ public class SecurityConfig {
 	/** Rolul cerut de URL, pentru mesajul de eroare. */
 	static String requiredRole(HttpServletRequest req) {
 		String path = req.getRequestURI();
-		boolean dispatch = path.startsWith("/api/dispatch") || path.matches("/api/fire/[^/]+/events");
+		boolean dispatch = path.startsWith("/api/dispatch") || path.matches("/api/fire/[^/]+/events")
+				|| path.equals("/api/fire/incidents");
 		return dispatch ? "Pompier sau Administrator" : Role.ADMIN.label();
 	}
 

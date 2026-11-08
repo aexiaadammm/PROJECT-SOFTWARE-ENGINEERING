@@ -6,6 +6,7 @@ import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
@@ -14,6 +15,9 @@ import com.fireevac.backend.fire.FireDtos.FireState;
 import com.fireevac.backend.fire.FireSimulationService;
 import com.fireevac.backend.occupant.OccupantDtos.OccupantsUpdate;
 import com.fireevac.backend.occupant.OccupantReportService;
+import com.fireevac.backend.route.RescueRouteDto;
+import com.fireevac.backend.route.RouteService;
+import com.fireevac.backend.route.RouteService.EntryKind;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -36,10 +40,20 @@ public class DispatchController {
 
 	private final FireSimulationService fire;
 	private final OccupantReportService occupants;
+	private final RouteService routes;
 
-	public DispatchController(FireSimulationService fire, OccupantReportService occupants) {
+	public DispatchController(FireSimulationService fire, OccupantReportService occupants, RouteService routes) {
 		this.fire = fire;
 		this.occupants = occupants;
+		this.routes = routes;
+	}
+
+	@GetMapping("/route")
+	@Operation(summary = "Ruta cea mai sigură de la o intrare (sau ieșire) până la un punct (persoana care cere ajutor)",
+			description = "Evită camerele cu foc, ocolește fumul și holurile raportate ca blocate. 422 dacă nu există drum.")
+	public RescueRouteDto route(@RequestParam long floorId, @RequestParam EntryKind entryKind, @RequestParam long entryId,
+			@RequestParam double x, @RequestParam double y) {
+		return routes.rescue(floorId, entryKind, entryId, x, y);
 	}
 
 	@GetMapping("/buildings/{buildingId}/occupants")

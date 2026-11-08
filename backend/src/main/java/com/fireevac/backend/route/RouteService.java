@@ -48,6 +48,61 @@ public class RouteService {
 		return toDto(floorId, null, run(() -> RouteFinder.fromPoint(nav.graph(), new Pt(x, y), zones, h)));
 	}
 
+	/** De unde intră pompierii: o intrare marcată în plan sau, dacă nu sunt, o ieșire. */
+	public enum EntryKind {
+		ENTRANCE, EXIT
+	}
+
+	/**
+	 * Ruta de intervenție: de la o intrare (sau ieșire) aleasă până la un punct (persoana care cere ajutor), evitând
+	 * focul și ținând cont de rapoartele ocupanților, ca la evacuare.
+	 */
+	public RescueRouteDto rescue(long floorId, EntryKind kind, long entryId, double x, double y) {
+		FloorNav nav = graphs.get(floorId);
+		Place entry;
+		String label;
+		if (kind == EntryKind.ENTRANCE) {
+			int i = indexOf(nav.entrances(), entryId);
+			if (i < 0) {
+				throw new ResponseStatusException(HttpStatus.NOT_FOUND,
+						"Intrarea " + entryId + " nu există pe etajul " + floorId);
+			}
+			entry = nav.entrances().get(i);
+			label = "Intrarea " + (i + 1);
+		}
+		else {
+			int i = indexOf(nav.graph().exits, entryId);
+			if (i < 0) {
+				throw new ResponseStatusException(HttpStatus.NOT_FOUND,
+						"Ieșirea " + entryId + " nu există pe etajul " + floorId);
+			}
+			entry = nav.graph().exits.get(i);
+			label = "Ieșirea " + (i + 1);
+		}
+		HazardMap h = hazardMap(floorId, nav);
+		Pt target = new Pt(x, y);
+		RouteFinder.Path path;
+		try {
+			path = RouteFinder.between(nav.graph(), entry.pos(), target, List.of(), h);
+		}
+		catch (NoRouteException e) {
+			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, e.getMessage());
+		}
+		return new RescueRouteDto(floorId,
+				new RescueRouteDto.Entry(kind.name(), entry.id(), label, entry.name(), RouteDto.xy(entry.pos())),
+				RouteDto.xy(target), Math.round(path.lengthM() * 10) / 10.0,
+				path.points().stream().map(RouteDto::xy).toList());
+	}
+
+	private static int indexOf(List<Place> places, long id) {
+		for (int i = 0; i < places.size(); i++) {
+			if (places.get(i).id() == id) {
+				return i;
+			}
+		}
+		return -1;
+	}
+
 	private HazardMap hazardMap(long floorId, FloorNav nav) {
 		Map<Long, Double> factors = new HashMap<>();
 		for (RoomCostSource source : sources) {

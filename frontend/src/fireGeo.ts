@@ -1,4 +1,4 @@
-import type { EvacRoute, FireState, Point, RoomAreas } from './api';
+import type { EvacRoute, FireLevel, FireState, HelpReason, OccupantView, Point, RoomAreas } from './api';
 
 /** Suprafața camerelor, după id: dreptunghiuri [x, y, lățime, înălțime] în metri. */
 export type AreaIndex = Map<number, [number, number, number, number][]>;
@@ -102,4 +102,106 @@ export function blockedOnOldRoute(
   const burning = hit(['FIRE']);
   if (burning.length > 0) return { level: 'FIRE', names: burning };
   return { level: 'SMOKE', names: hit(['SMOKE', 'HEAT']) };
+}
+
+// --- Dispecerat: replay, predicție, direcția de extindere, urgență ---
+
+/** Vecinii camerelor (din room-areas). */
+export type Neighbours = Map<number, number[]>;
+
+export function indexNeighbours(areas: RoomAreas | null): Neighbours {
+  const rooms = Array.isArray(areas?.rooms) ? areas.rooms : [];
+  return new Map(rooms.map((r) => [r.id, Array.isArray(r.neighbours) ? r.neighbours : []]));
+}
+
+/** Starea camerelor după evenimentele de până la pasul dat (inclusiv). Ultimul eveniment al camerei câștigă. */
+export function replayLevels(
+  events: { step: number; id: number; room_id: number; type: FireLevel }[],
+  step: number,
+): Map<number, FireLevel> {
+  const levels = new Map<number, FireLevel>();
+  [...events]
+    .sort((a, b) => a.step - b.step || a.id - b.id)
+    .filter((e) => e.step <= step)
+    .forEach((e) => levels.set(e.room_id, e.type));
+  return levels;
+}
+
+/** Ca în backend (FireSpread.predicted): camerele încă neatinse, vecine cu o cameră atinsă. */
+export function predictedRooms(levels: Map<number, unknown>, neighbours: Neighbours): Set<number> {
+  const out = new Set<number>();
+  for (const room of levels.keys()) {
+    for (const n of neighbours.get(room) ?? []) if (!levels.has(n)) out.add(n);
+  }
+  return out;
+}
+
+/** Săgețile de extindere: din fiecare cameră atinsă spre vecinii încă neatinși (predicție). */
+export function spreadArrows(
+  levels: Map<number, unknown>,
+  neighbours: Neighbours,
+  positions: Map<number, Point>,
+): { from: Point; to: Point; fromId: number; toId: number }[] {
+  const out: { from: Point; to: Point; fromId: number; toId: number }[] = [];
+  for (const room of levels.keys()) {
+    for (const n of neighbours.get(room) ?? []) {
+      const a = positions.get(room);
+      const b = positions.get(n);
+      if (!levels.has(n) && a && b) out.push({ from: a, to: b, fromId: room, toId: n });
+    }
+  }
+  return out;
+}
+
+/** O stare a focului reconstruită din evenimente (pentru replay), în forma folosită de plan. */
+export function replayFireState(
+  base: { floor_id: number; rooms: { id: number; name: string; pos: Point }[] },
+  levels: Map<number, FireLevel>,
+  neighbours: Neighbours,
+  step: number,
+): FireState {
+  const predicted = predictedRooms(levels, neighbours);
+  return {
+    floor_id: base.floor_id,
+    incident_id: null,
+    status: 'RUNNING',
+    step,
+    step_seconds: null,
+    updated_at: '',
+    rooms: base.rooms.map((r) => ({ ...r, state: levels.get(r.id) ?? 'CLEAR', predicted: predicted.has(r.id) })),
+    detectors: [],
+    new_events: [],
+  };
+}
+
+const REASON_WEIGHT: Record<HelpReason, number> = { TRAPPED: 3, INJURED: 3, REDUCED_MOBILITY: 2, SMOKE_IN_ROOM: 2 };
+const ROOM_WEIGHT: Record<string, number> = { FIRE: 10, HEAT: 6, SMOKE: 3 };
+
+/**
+ * Cât de urgentă e o cerere: camera persoanei (foc > căldură > fum), plus motivele (blocat / rănit cântăresc mai
+ * mult decât mobilitate redusă / fum). Lista se sortează după urgență, apoi după distanța până la foc, apoi după
+ * vechime.
+ */
+export function urgency(o: Pick<OccupantView, 'reasons' | 'room_id'>, fire: FireState | null): number {
+  const roomState = fire?.rooms.find((r) => r.id === o.room_id)?.state ?? 'CLEAR';
+  return (ROOM_WEIGHT[roomState] ?? 0) + o.reasons.reduce((s, r) => s + REASON_WEIGHT[r], 1);
+}
+
+export function sortEmergencies<T extends Pick<OccupantView, 'reasons' | 'room_id' | 'pos' | 'since' | 'floor_id'>>(
+  people: T[],
+  fire: FireState | null,
+  areas: AreaIndex,
+): (T & { urgency: number; fireDistM: number | null })[] {
+  return people
+    .map((p) => {
+      const sameFloor = fire && p.floor_id === fire.floor_id;
+      const near = sameFloor && p.pos ? nearestFire(fire, areas, p.pos) : null;
+      return { ...p, urgency: urgency(p, sameFloor ? fire : null), fireDistM: near ? near.distM : null };
+    })
+    .sort(
+      (a, b) =>
+        b.urgency - a.urgency ||
+        (a.fireDistM ?? Infinity) - (b.fireDistM ?? Infinity) ||
+        a.since.localeCompare(b.since),
+    );
 }

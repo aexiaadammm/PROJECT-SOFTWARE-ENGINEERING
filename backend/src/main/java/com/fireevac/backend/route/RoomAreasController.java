@@ -23,7 +23,8 @@ public class RoomAreasController {
 
 	@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
 	public record RoomArea(long id,
-			@Schema(description = "Dreptunghiuri [x, y, lățime, înălțime] în metri; y = latura de jos") List<List<Double>> rects) {
+			@Schema(description = "Dreptunghiuri [x, y, lățime, înălțime] în metri; y = latura de jos") List<List<Double>> rects,
+			@Schema(description = "Camerele vecine (prin ușă sau fără perete între ele): pe aici se extinde focul") List<Long> neighbours) {
 	}
 
 	private final NavGraphCache graphs;
@@ -37,11 +38,13 @@ public class RoomAreasController {
 			description = "Spațiul liber din jurul etichetei, mărginit de pereți și uși, ca dreptunghiuri. "
 					+ "Folosit pentru a colora camerele după starea focului simulat.")
 	public RoomAreas areas(@PathVariable long floorId) {
-		var areas = graphs.get(floorId).rooms().areas();
-		List<RoomArea> rooms = areas.entrySet()
+		RoomMap map = graphs.get(floorId).rooms();
+		List<RoomArea> rooms = map.areas()
+			.entrySet()
 			.stream()
 			.map(e -> new RoomArea(e.getKey(),
-					e.getValue().stream().map(r -> List.of(r3(r[0]), r3(r[1]), r3(r[2]), r3(r[3]))).toList()))
+					e.getValue().stream().map(r -> List.of(r3(r[0]), r3(r[1]), r3(r[2]), r3(r[3]))).toList(),
+					List.copyOf(map.neighbours(e.getKey()))))
 			.toList();
 		return new RoomAreas(floorId, NavGraph.STEP, rooms);
 	}

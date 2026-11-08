@@ -60,7 +60,18 @@ public final class OccupantDtos {
 	public record OccupantsUpdate(long buildingId, Instant at, ReportView report,
 			@Schema(description = "Ocupanții al căror ultim mesaj e „Am nevoie de ajutor”") List<ReportView> emergencies,
 			@Schema(description = "Câți ocupanți au anunțat că sunt în siguranță") int safeCount,
-			@Schema(description = "Rapoarte „fum aici” și „drum blocat”, cele mai noi primele") List<ReportView> hazards) {
+			@Schema(description = "Rapoarte „fum aici” și „drum blocat”, cele mai noi primele") List<ReportView> hazards,
+			@Schema(description = "Fiecare ocupant care a trimis ceva: starea și ultimul loc cunoscut") List<OccupantView> occupants) {
+	}
+
+	/**
+	 * Un ocupant (după id-ul anonim), pentru punctele de pe planul dispeceratului. {@code status}: SAFE, NEED_HELP sau
+	 * UNKNOWN (a trimis doar rapoarte de fum / drum blocat). {@code since}: de când e în starea asta (prima cerere de
+	 * ajutor de după ultimul „în siguranță”). Locul e ultimul cunoscut, din orice raport cu loc.
+	 */
+	@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+	public record OccupantView(String sessionTag, String status, Long floorId, Long roomId, String roomName,
+			List<Double> pos, Set<Reason> reasons, Instant since, Instant lastAt) {
 	}
 
 	static String tag(String sessionId) {

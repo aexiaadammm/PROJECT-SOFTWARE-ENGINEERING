@@ -76,6 +76,11 @@ class FireStore {
 	}
 
 	@Transactional(readOnly = true)
+	public List<FireDtos.Incident> incidents(long floorId) {
+		return incidents.findTop20ByFloorIdOrderByStartedAtDescIdDesc(floorId).stream().map(FireDtos.Incident::of).toList();
+	}
+
+	@Transactional(readOnly = true)
 	public List<FireDtos.Event> events(long incidentId) {
 		if (!incidents.existsById(incidentId)) {
 			throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Incendiul " + incidentId + " nu există");

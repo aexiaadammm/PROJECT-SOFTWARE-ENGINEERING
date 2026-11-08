@@ -1,5 +1,5 @@
 import { useMemo, type MouseEvent } from 'react';
-import type { EvacRoute, FireState, FloorPlan, Point, Room } from '../api';
+import type { EvacRoute, FireState, FloorPlan, OccupantStatus, Point, Room } from '../api';
 import type { AreaIndex } from '../fireGeo';
 import { clientToPlan, nearest } from '../planCoords';
 
@@ -24,6 +24,37 @@ interface Props {
   blocked?: number[];
   /** Click pe plan: camera de lângă click, dacă există, altfel doar punctul. */
   onPick?: (p: Point, room: Room | null) => void;
+  /** Dispecerat: ocupanții ca puncte (verde = în siguranță, roșu = cer ajutor, gri = necunoscut). */
+  people?: PlanPerson[];
+  selectedPerson?: string | null;
+  onPersonClick?: (id: string) => void;
+  /** Dispecerat: direcția de extindere a focului (predicție), de la o cameră atinsă spre vecina ei. */
+  arrows?: { from: Point; to: Point }[];
+  /** Dispecerat: ruta de intervenție (altă culoare decât evacuarea) și intrarea de unde pornește. */
+  rescue?: Point[] | null;
+  /** Dispecerat: arată intrările pentru pompieri marcate în plan. */
+  showEntrances?: boolean;
+  /** Legenda ocupantului sub plan (dispeceratul are legenda lui). */
+  caption?: boolean;
+}
+
+export interface PlanPerson {
+  id: string;
+  pos: Point;
+  status: OccupantStatus;
+  label: string;
+}
+
+/** Săgeata se oprește puțin înainte de etichete, ca să nu le acopere. */
+function shorten(a: Point, b: Point, by: number): [Point, Point] {
+  const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (d < 2 * by + 0.1) return [a, b];
+  const ux = (b[0] - a[0]) / d;
+  const uy = (b[1] - a[1]) / d;
+  return [
+    [a[0] + ux * by, a[1] + uy * by],
+    [b[0] - ux * by, b[1] - uy * by],
+  ];
 }
 
 const FIRE_CLASS = { SMOKE: 'smoke', HEAT: 'heat', FIRE: 'fire' } as const;
@@ -34,7 +65,23 @@ const routeKey = (r: EvacRoute) => `${r.exit.id}:${r.points.join(';')}`;
  * Plan 2D: pereți, camere colorate după focul simulat, ieșiri numerotate și ruta de evacuare.
  * Coordonate în metri, y în sus.
  */
-export default function FloorPlanPreview({ plan, route, previousRoute, start, fire, areas, blocked, onPick }: Props) {
+export default function FloorPlanPreview({
+  plan,
+  route,
+  previousRoute,
+  start,
+  fire,
+  areas,
+  blocked,
+  onPick,
+  people,
+  selectedPerson,
+  onPersonClick,
+  arrows,
+  rescue,
+  showEntrances,
+  caption = true,
+}: Props) {
   const [w, h] = plan.size_m ?? [0, 0];
 
   const wallPath = useMemo(
@@ -145,6 +192,37 @@ export default function FloorPlanPreview({ plan, route, previousRoute, start, fi
             </text>
           </g>
         ))}
+        {arrows && arrows.length > 0 && (
+          <g className="plan__arrows" data-testid="spread-arrows">
+            <defs>
+              <marker id="spread-head" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                <path d="M0 0L10 5L0 10z" className="plan__arrow-head" />
+              </marker>
+            </defs>
+            {arrows.map((a, i) => {
+              const [p, q] = shorten(a.from, a.to, 0.9);
+              return (
+                <line key={i} x1={p[0]} y1={h - p[1]} x2={q[0]} y2={h - q[1]} className="plan__arrow" markerEnd="url(#spread-head)" />
+              );
+            })}
+          </g>
+        )}
+        {showEntrances &&
+          plan.entrances.map((e, i) => (
+            <g key={`ent-${i}`} className="plan__entrance-group">
+              <rect x={e.pos[0] - 0.6} y={h - e.pos[1] - 0.6} width={1.2} height={1.2} className="plan__entrance" />
+              <text x={e.pos[0]} y={h - e.pos[1]} className="plan__entrance-label">
+                I{i + 1}
+              </text>
+            </g>
+          ))}
+        {rescue && rescue.length > 1 && (
+          <g data-testid="rescue-route">
+            <polyline points={rescue.map(([x, y]) => `${x},${h - y}`).join(' ')} className="plan__rescue-casing" />
+            <polyline points={rescue.map(([x, y]) => `${x},${h - y}`).join(' ')} className="plan__rescue" />
+            <circle cx={rescue[0][0]} cy={h - rescue[0][1]} r={0.9} className="plan__rescue-start" />
+          </g>
+        )}
         {previousRoute && route && routeKey(previousRoute) !== routeKey(route) && (
           <polyline points={toPoints(previousRoute)} className="plan__route-old" data-testid="old-route" />
         )}
@@ -156,6 +234,28 @@ export default function FloorPlanPreview({ plan, route, previousRoute, start, fi
             <circle cx={route.exit.pos[0]} cy={h - route.exit.pos[1]} r={1.3} className="plan__exit-chosen" />
           </g>
         )}
+        {people && people.length > 0 && (
+          <g className="plan__people">
+            {people.map((p) => (
+              <circle
+                key={p.id}
+                cx={p.pos[0]}
+                cy={h - p.pos[1]}
+                r={p.id === selectedPerson ? 0.75 : 0.55}
+                className={`plan__person plan__person--${p.status.toLowerCase()}${p.id === selectedPerson ? ' plan__person--selected' : ''}`}
+                data-testid={`person-${p.id}`}
+                role={onPersonClick ? 'button' : undefined}
+                aria-label={p.label}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onPersonClick?.(p.id);
+                }}
+              >
+                <title>{p.label}</title>
+              </circle>
+            ))}
+          </g>
+        )}
         {here && (
           <g data-testid="start-marker">
             <circle cx={here[0]} cy={h - here[1]} r={1.2} className="plan__here-pulse" />
@@ -163,7 +263,7 @@ export default function FloorPlanPreview({ plan, route, previousRoute, start, fi
           </g>
         )}
       </svg>
-      <figcaption>
+      <figcaption hidden={!caption}>
         <span className="legend legend--exit" aria-hidden="true" /> Ieșire
         <span className="legend legend--here" aria-hidden="true" /> Sunt aici
         {showFire && (

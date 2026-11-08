@@ -168,7 +168,7 @@ export interface FireState {
 export interface RoomAreas {
   floor_id: number;
   cell_m: number;
-  rooms: { id: number; rects: [number, number, number, number][] }[];
+  rooms: { id: number; rects: [number, number, number, number][]; neighbours?: number[] }[];
 }
 
 export const fetchFireState = (floorId: number, signal?: AbortSignal) =>
@@ -245,7 +245,64 @@ export interface OccupantsUpdate {
   emergencies: ReportView[];
   safe_count: number;
   hazards: ReportView[];
+  /** Fiecare ocupant: starea și ultimul loc cunoscut (pentru punctele de pe plan). */
+  occupants?: OccupantView[];
 }
+
+export type OccupantStatus = 'SAFE' | 'NEED_HELP' | 'UNKNOWN';
+
+export interface OccupantView {
+  session_tag: string;
+  status: OccupantStatus;
+  floor_id: number | null;
+  room_id: number | null;
+  room_name: string | null;
+  pos: Point | null;
+  reasons: HelpReason[];
+  since: string;
+  last_at: string;
+}
+
+/** Ruta de intervenție (GET /api/dispatch/route): de la o intrare până la persoană. */
+export interface RescueRoute {
+  floor_id: number;
+  entry: { kind: 'ENTRANCE' | 'EXIT'; id: number; label: string; block: string | null; pos: Point };
+  target: Point;
+  length_m: number;
+  points: Point[];
+}
+
+export type EntryKind = 'ENTRANCE' | 'EXIT';
+
+export function fetchRescueRoute(floorId: number, kind: EntryKind, entryId: number, target: Point, signal?: AbortSignal) {
+  const q = new URLSearchParams({
+    floorId: String(floorId),
+    entryKind: kind,
+    entryId: String(entryId),
+    x: target[0].toFixed(2),
+    y: target[1].toFixed(2),
+  });
+  return getJson<RescueRoute>(`/api/dispatch/route?${q}`, signal);
+}
+
+/** Un incendiu (simulat) din istoric și evenimentele lui, pentru replay. */
+export interface Incident {
+  id: number;
+  floor_id: number;
+  origin_room_id: number;
+  origin_room: string;
+  step_seconds: number;
+  status: 'RUNNING' | 'STOPPED' | 'RESET';
+  started_at: string;
+  ended_at: string | null;
+}
+
+export type FireEventRecord = FireState['new_events'][number] & { incident_id: number };
+
+export const fetchIncidents = (floorId: number, signal?: AbortSignal) =>
+  getJson<Incident[]>(`/api/fire/incidents?floorId=${floorId}`, signal);
+export const fetchIncidentEvents = (incidentId: number, signal?: AbortSignal) =>
+  getJson<FireEventRecord[]>(`/api/fire/${incidentId}/events`, signal);
 
 export function sendOccupantReport(
   sessionId: string,

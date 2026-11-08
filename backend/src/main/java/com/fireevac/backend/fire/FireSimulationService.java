@@ -219,6 +219,10 @@ public class FireSimulationService implements RoomCostSource {
 		}
 	}
 
+	public List<FireDtos.Incident> incidents(long floorId) {
+		return store.incidents(floorId);
+	}
+
 	public List<FireDtos.Event> events(long incidentId) {
 		return store.events(incidentId);
 	}

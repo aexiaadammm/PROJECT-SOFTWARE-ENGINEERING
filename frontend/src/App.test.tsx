@@ -96,7 +96,8 @@ describe('alegerea rolului', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Intră' }));
 
     expect(await screen.findByRole('heading', { name: 'Dispecerat' })).toBeInTheDocument();
-    expect(await screen.findByText('Niciun incendiu în desfășurare.')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Persoane care au nevoie de ajutor' })).toBeInTheDocument();
+    await vi.waitFor(() => expect(calls.some((c) => c.url.endsWith('/api/dispatch/overview'))).toBe(true));
     const overview = calls.find((c) => c.url.endsWith('/api/dispatch/overview'))!;
     expect((overview.init!.headers as Record<string, string>).Authorization).toBe('Bearer tok-FIREFIGHTER');
     expect(within(badge()).getByText('Pompier')).toBeInTheDocument();
