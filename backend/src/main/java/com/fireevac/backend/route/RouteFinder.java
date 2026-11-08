@@ -8,6 +8,7 @@ import java.util.PriorityQueue;
 
 import com.fireevac.backend.route.FloorGeometry.Place;
 import com.fireevac.backend.route.NavGraph.Kind;
+import com.fireevac.backend.route.RoomMap.HazardMap;
 
 /**
  * Ruta de evacuare: A* pe {@link NavGraph} de la punctul de plecare până la cea mai apropiată ieșire (pe drum, nu
@@ -16,6 +17,11 @@ import com.fireevac.backend.route.NavGraph.Kind;
  * <p>
  * Zone blocate: nodurile din zonă, muchiile care o ating și ieșirile din zonă sunt excluse. O zonă care conține
  * chiar punctul de plecare e ignorată (omul e deja acolo; ruta trebuie să-l scoată).
+ * <p>
+ * Pericole pe camere ({@link Hazard}, din simularea incendiului): camerele cu foc sunt blocate (și ieșirile din
+ * ele), iar un metru prin fum sau căldură costă de {@link Hazard#costFactor()} ori mai mult, așa că ruta le ocolește
+ * când există alt drum. Lungimea raportată e tot cea reală, în metri. Ca și la zone, camera din care pleacă omul nu
+ * e blocată.
  */
 public final class RouteFinder {
 
@@ -39,31 +45,49 @@ public final class RouteFinder {
 	}
 
 	public static Route fromRoom(NavGraph g, long roomId, List<BlockedZone> zones) {
+		return fromRoom(g, roomId, zones, HazardMap.NONE);
+	}
+
+	static Route fromRoom(NavGraph g, long roomId, List<BlockedZone> zones, HazardMap hazards) {
 		Integer node = g.roomNodes.get(roomId);
 		if (node == null) {
 			throw new IllegalArgumentException("Camera " + roomId + " nu e pe acest etaj");
 		}
-		return search(g, g.nodes[node], node, zones);
+		return search(g, g.nodes[node], node, zones, hazards);
 	}
 
 	public static Route fromPoint(NavGraph g, Pt start, List<BlockedZone> zones) {
-		return search(g, start, -1, zones);
+		return fromPoint(g, start, zones, HazardMap.NONE);
 	}
 
-	private static Route search(NavGraph g, Pt start, int startNode, List<BlockedZone> allZones) {
+	static Route fromPoint(NavGraph g, Pt start, List<BlockedZone> zones, HazardMap hazards) {
+		return search(g, start, -1, zones, hazards);
+	}
+
+	private static Route search(NavGraph g, Pt start, int startNode, List<BlockedZone> allZones,
+			HazardMap allHazards) {
 		List<BlockedZone> zones = allZones.stream().filter(z -> !z.contains(start)).toList();
+		int startRef = startNode >= 0 ? startNode : nearest(g, start);
+		HazardMap hazards = allHazards.leavingFrom(startRef);
 
 		List<Integer> goals = new ArrayList<>();
+		boolean anyOutsideZones = false;
 		for (int i = 0; i < g.exitNodes.length; i++) {
 			if (!inAny(zones, g.nodes[g.exitNodes[i]])) {
-				goals.add(i);
+				anyOutsideZones = true;
+				if (!Double.isInfinite(hazards.factor(g.exitNodes[i]))) {
+					goals.add(i);
+				}
 			}
 		}
 		if (g.exitNodes.length == 0) {
 			throw new NoRouteException("Etajul nu are ieșiri marcate în plan.");
 		}
-		if (goals.isEmpty()) {
+		if (!anyOutsideZones) {
 			throw new NoRouteException("Toate ieșirile sunt în zone blocate.");
+		}
+		if (goals.isEmpty()) {
+			throw new NoRouteException("Toate ieșirile sunt în camere cuprinse de foc.");
 		}
 		boolean[] isGoal = new boolean[g.nodes.length];
 		Pt[] goalPos = new Pt[goals.size()];
@@ -89,6 +113,7 @@ public final class RouteFinder {
 			}
 		}
 
+		double startFactor = startRef >= 0 ? hazards.factor(startRef) : 1.0;
 		double[] dist = new double[n + 1];
 		int[] parent = new int[n + 1];
 		boolean[] done = new boolean[n + 1];
@@ -105,31 +130,56 @@ public final class RouteFinder {
 			}
 			done[u] = true;
 			if (u < n && isGoal[u]) {
-				return buildRoute(g, start, source, u, parent, zones);
+				return buildRoute(g, start, source, u, parent, zones, hazards, startFactor);
 			}
 			Pt pu = u == virtual ? start : g.nodes[u];
 			if (u == virtual) {
 				for (int v : startNeighbours) {
-					relax(g, u, v, pu.dist(g.nodes[v]), dist, parent, done, open, goalPos, zones, true);
+					relax(g, u, v, pu.dist(g.nodes[v]), startFactor, dist, parent, done, open, goalPos, zones, hazards,
+							true);
 				}
 			}
 			else {
+				double fu = hazards.factor(u);
 				for (int e = g.adjStart[u]; e < g.adjStart[u + 1]; e++) {
-					relax(g, u, g.adjTo[e], g.adjLen[e], dist, parent, done, open, goalPos, zones, false);
+					relax(g, u, g.adjTo[e], g.adjLen[e], fu, dist, parent, done, open, goalPos, zones, hazards, false);
 				}
 			}
+		}
+		if (!hazards.isEmpty()) {
+			throw new NoRouteException("Focul" + (zones.isEmpty() ? "" : " și zonele blocate")
+					+ " taie toate drumurile spre ieșiri.");
 		}
 		throw new NoRouteException(zones.isEmpty()
 				? "Din acest loc nu am găsit drum până la o ieșire fără a trece prin pereți (planul poate avea deschideri nemarcate)."
 				: "Zonele blocate taie toate drumurile spre ieșiri.");
 	}
 
-	private static void relax(NavGraph g, int u, int v, double len, double[] dist, int[] parent, boolean[] done,
-			PriorityQueue<double[]> open, Pt[] goalPos, List<BlockedZone> zones, boolean zonesChecked) {
+	private static int nearest(NavGraph g, Pt p) {
+		int best = -1;
+		double bestD = Double.POSITIVE_INFINITY;
+		for (int j : g.nodesNear(p, 1.0)) {
+			double d = g.nodes[j].dist(p);
+			if (d < bestD) {
+				bestD = d;
+				best = j;
+			}
+		}
+		return best;
+	}
+
+	/** Costul muchiei = lungimea × media factorilor de pericol ai capetelor; nodurile cu foc nu se pot atinge. */
+	private static void relax(NavGraph g, int u, int v, double len, double fu, double[] dist, int[] parent,
+			boolean[] done, PriorityQueue<double[]> open, Pt[] goalPos, List<BlockedZone> zones, HazardMap hazards,
+			boolean zonesChecked) {
 		if (done[v]) {
 			return;
 		}
-		double nd = dist[u] + len;
+		double fv = hazards.factor(v);
+		if (Double.isInfinite(fv)) {
+			return;
+		}
+		double nd = dist[u] + len * (fu + fv) / 2;
 		if (nd >= dist[v]) {
 			return;
 		}
@@ -151,7 +201,7 @@ public final class RouteFinder {
 	}
 
 	private static Route buildRoute(NavGraph g, Pt start, int source, int goal, int[] parent,
-			List<BlockedZone> zones) {
+			List<BlockedZone> zones, HazardMap hazards, double startFactor) {
 		List<Integer> ids = new ArrayList<>();
 		for (int v = goal; v != -1; v = parent[v]) {
 			ids.add(v);
@@ -162,12 +212,15 @@ public final class RouteFinder {
 		Collections.reverse(ids);
 		List<Pt> raw = new ArrayList<>(ids.size());
 		List<Boolean> snaps = new ArrayList<>(ids.size());
-		for (int id : ids) {
+		double[] factors = new double[ids.size()];
+		for (int k = 0; k < ids.size(); k++) {
+			int id = ids.get(k);
 			boolean virtual = id >= g.nodes.length;
 			raw.add(virtual ? start : g.nodes[id]);
 			snaps.add(!virtual && g.kinds[id].snaps());
+			factors[k] = virtual ? startFactor : hazards.factor(id);
 		}
-		List<Pt> points = smooth(g, raw, snaps, zones);
+		List<Pt> points = smooth(g, raw, snaps, zones, hazards, factors);
 		double length = 0;
 		for (int i = 1; i < points.size(); i++) {
 			length += points.get(i - 1).dist(points.get(i));
@@ -183,10 +236,16 @@ public final class RouteFinder {
 
 	/**
 	 * Scoate zig-zagul grilei: din fiecare punct sare la cel mai îndepărtat punct următor vizibil direct (fără
-	 * perete, fără zonă blocată și la cel puțin {@value #SMOOTH_CLEARANCE} m de pereți). Lungimea scade sau rămâne
+	 * perete, fără zonă blocată și la cel puțin {@value #SMOOTH_CLEARANCE} m de pereți). Scurtătura nu are voie să
+	 * intre într-o cameră mai periculoasă decât cele prin care trecea drumul original. Lungimea scade sau rămâne
 	 * aceeași.
 	 */
 	static List<Pt> smooth(NavGraph g, List<Pt> raw, List<Boolean> snaps, List<BlockedZone> zones) {
+		return smooth(g, raw, snaps, zones, HazardMap.NONE, new double[raw.size()]);
+	}
+
+	static List<Pt> smooth(NavGraph g, List<Pt> raw, List<Boolean> snaps, List<BlockedZone> zones, HazardMap hazards,
+			double[] factors) {
 		if (raw.size() <= 2) {
 			return raw;
 		}
@@ -195,7 +254,13 @@ public final class RouteFinder {
 		int i = 0;
 		while (i < raw.size() - 1) {
 			int j = i + 1;
-			while (j + 1 < raw.size() && visible(g, raw.get(i), raw.get(j + 1), snaps.get(i), snaps.get(j + 1), zones)) {
+			double worst = Math.max(factors[i], factors[j]);
+			while (j + 1 < raw.size()) {
+				double w = Math.max(worst, factors[j + 1]);
+				if (!visible(g, raw.get(i), raw.get(j + 1), snaps.get(i), snaps.get(j + 1), zones, hazards, w)) {
+					break;
+				}
+				worst = w;
 				j++;
 			}
 			out.add(raw.get(j));
@@ -204,7 +269,8 @@ public final class RouteFinder {
 		return out;
 	}
 
-	private static boolean visible(NavGraph g, Pt a, Pt b, boolean snapA, boolean snapB, List<BlockedZone> zones) {
+	private static boolean visible(NavGraph g, Pt a, Pt b, boolean snapA, boolean snapB, List<BlockedZone> zones,
+			HazardMap hazards, double maxFactor) {
 		Pt[] snap = { snapA ? a : null, snapB ? b : null };
 		if (g.walls.blocked(a, b, snap, NavGraph.SNAP) || hitsAny(zones, a, b)) {
 			return false;
@@ -217,6 +283,9 @@ public final class RouteFinder {
 			boolean nearSnap = (snapA && p.dist(a) < NavGraph.SNAP + SMOOTH_CLEARANCE)
 					|| (snapB && p.dist(b) < NavGraph.SNAP + SMOOTH_CLEARANCE);
 			if (!nearSnap && g.walls.clearance(p, SMOOTH_CLEARANCE) < SMOOTH_CLEARANCE) {
+				return false;
+			}
+			if (!hazards.isEmpty() && hazards.factorAt(p) > maxFactor) {
 				return false;
 			}
 		}

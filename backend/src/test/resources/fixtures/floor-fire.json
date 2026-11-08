@@ -1,0 +1,32 @@
+{
+ "source": "test-incendiu.dxf",
+ "floor": "parter",
+ "level": 0,
+ "title": "PLAN TEST INCENDIU",
+ "size_m": [20.0, 10.0],
+ "walls": [
+  [0, 0, 20, 0], [0, 10, 20, 10], [0, 0, 0, 4], [0, 6, 0, 10], [20, 0, 20, 4], [20, 6, 20, 10],
+  [0, 4, 20, 4],
+  [0, 6, 2, 6], [3, 6, 9, 6], [10, 6, 17, 6], [18, 6, 20, 6],
+  [6, 4, 6, 4.5], [6, 5.5, 6, 6],
+  [6, 6, 6, 10], [14, 6, 14, 10]
+ ],
+ "doors": [
+  {"hinge": [2, 6], "closed_end": [3, 6], "open_end": [2, 7], "width_m": 1.0, "leaf_found": true},
+  {"hinge": [9, 6], "closed_end": [10, 6], "open_end": [9, 7], "width_m": 1.0, "leaf_found": true},
+  {"hinge": [17, 6], "closed_end": [18, 6], "open_end": [17, 7], "width_m": 1.0, "leaf_found": true},
+  {"hinge": [6, 4.5], "closed_end": [6, 5.5], "open_end": [7, 4.5], "width_m": 1.0, "leaf_found": true}
+ ],
+ "stairs": [],
+ "exits": [{"pos": [0, 5], "block": "Exit vest"}, {"pos": [20, 5], "block": "Exit est"}],
+ "rooms": [
+  {"name": "A", "type": "BIROU", "pos": [3, 8]},
+  {"name": "M", "type": "BIROU", "pos": [10, 8]},
+  {"name": "B", "type": "BIROU", "pos": [17, 8]},
+  {"name": "HOL VEST", "type": "HOL", "pos": [3, 5]},
+  {"name": "HOL EST", "type": "HOL", "pos": [13, 5]},
+  {"name": "C", "type": "DEPOZIT", "pos": [10, 2]}
+ ],
+ "detectors": [],
+ "notes": ["Fișier de test, nu e un plan real. Același plan ca TestPlans.corridorPlan()."]
+}

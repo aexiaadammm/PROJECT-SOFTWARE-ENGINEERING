@@ -100,7 +100,8 @@ final class FloorPlanMapper {
 						point(a.getDirX(), a.getDirY()))),
 				map(e.hydrants(), FloorPlanMapper::marker),
 				map(e.extinguishers(), FloorPlanMapper::marker),
-				map(e.detectors(), FloorPlanMapper::marker));
+				// Detectoarele virtuale (simulare) nu fac parte din plan; reimportat, planul nu trebuie să le conțină.
+				map(e.detectors().stream().filter(d -> !d.isSimulated()).toList(), FloorPlanMapper::marker));
 	}
 
 	private static MarkerDto marker(PointElement p) {
