@@ -204,6 +204,17 @@ public class FireSimulationService implements RoomHazards {
 		return fire == null ? clearState(floorId, rooms, now()) : state(floorId, fire, List.of(), now());
 	}
 
+	/** Starea tuturor etajelor cu incendiu (în desfășurare sau oprit, dar nerestat), după id-ul etajului. */
+	public List<FireState> activeFires() {
+		synchronized (lock) {
+			return fires.entrySet()
+				.stream()
+				.sorted(Map.Entry.comparingByKey())
+				.map(e -> state(e.getKey(), e.getValue(), List.of(), now()))
+				.toList();
+		}
+	}
+
 	public List<FireDtos.Event> events(long incidentId) {
 		return store.events(incidentId);
 	}

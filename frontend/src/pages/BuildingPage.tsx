@@ -20,6 +20,7 @@ import {
   type RouteStart,
 } from '../api';
 import FloorPlanPreview from '../components/FloorPlanPreview';
+import { useAuth } from '../auth';
 import { subscribeFloor, type SocketStatus } from '../fireSocket';
 import {
   blockedOnOldRoute,
@@ -27,6 +28,7 @@ import {
   indexAreas,
   isFireState,
   nearestFire,
+  roomAt,
   routeChanged,
   type AreaIndex,
 } from '../fireGeo';
@@ -58,8 +60,16 @@ function formatTime(iso: string): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleTimeString('ro-RO', { hour12: false });
 }
 
-/** Textul alertei când ruta s-a schimbat din cauza focului (sau a resetării simulării). */
-export function changedRouteAlert(old: EvacRoute, next: EvacRoute, fire: FireState | null, areas: AreaIndex): RouteAlert {
+/**
+ * Textul alertei când ruta s-a schimbat din cauza focului (sau a resetării simulării). null = doar o ajustare
+ * (aceeași ieșire, nicio cameră atinsă pe drumul vechi): ruta se actualizează pe plan, fără alertă.
+ */
+export function changedRouteAlert(
+  old: EvacRoute,
+  next: EvacRoute,
+  fire: FireState | null,
+  areas: AreaIndex,
+): RouteAlert | null {
   const detail = `Noua rută: ${next.exit.label} — ${Math.round(next.length_m)} m. Urmează linia verde.`;
   const anyFire = (fire?.rooms ?? []).some((r) => r.state !== 'CLEAR');
   if (!anyFire) {
@@ -71,6 +81,12 @@ export function changedRouteAlert(old: EvacRoute, next: EvacRoute, fire: FireSta
   }
   if (blocked.names.length > 0) {
     return { kind: 'danger', title: `Drum schimbat — fum pe drumul vechi (${names(blocked.names)})`, detail };
+  }
+  if (old.exit.id === next.exit.id) return null;
+  const startRoomId = old.points.length > 0 ? roomAt(areas, old.points[0]) : null;
+  const startRoom = fire?.rooms.find((r) => r.id === startRoomId && r.state !== 'CLEAR');
+  if (startRoom) {
+    return { kind: 'danger', title: `Drum schimbat — focul e chiar în camera ta (${startRoom.name})`, detail };
   }
   return { kind: 'danger', title: `Drum schimbat — focul a blocat drumul spre ${old.exit.label}`, detail };
 }
@@ -114,6 +130,8 @@ function defaultFloor(floors: FloorSummary[]): FloorSummary | undefined {
 }
 
 export default function BuildingPage() {
+  // Panoul de simulare e doar pentru administrator (și backend-ul îl permite doar lui).
+  const isAdmin = useAuth().session?.role === 'ADMIN';
   const { id = '' } = useParams();
   const [params, setParams] = useSearchParams();
   const [building, setBuilding] = useState<Building | null>(null);
@@ -302,7 +320,7 @@ export default function BuildingPage() {
   return (
     <main className="page">
       <nav>
-        <Link className="back-link" to="/">
+        <Link className="back-link" to="/harta">
           <span aria-hidden="true">←</span> Hartă
         </Link>
       </nav>
@@ -376,6 +394,15 @@ export default function BuildingPage() {
                 )}
 
                 {plan && (
+                  // Pentru toți: dacă legătura cade, alertele de foc nu mai vin în timp real.
+                  <p className={`sim__socket sim__socket--${socket}`}>
+                    {socket === 'live' && 'Actualizări live'}
+                    {socket === 'connecting' && 'Se conectează la actualizările live…'}
+                    {socket === 'offline' && 'Fără actualizări live — reîncerc…'}
+                  </p>
+                )}
+
+                {plan && isAdmin && (
                   <section className="sim" aria-labelledby="sim-heading">
                     <h2 id="sim-heading">Simulare</h2>
                     <p className="muted sim__note">Demo: focul și detectoarele sunt simulate, nu sunt date reale.</p>
@@ -419,11 +446,6 @@ export default function BuildingPage() {
                         {simError}
                       </p>
                     )}
-                    <p className={`sim__socket sim__socket--${socket}`}>
-                      {socket === 'live' && 'Actualizări live'}
-                      {socket === 'connecting' && 'Se conectează la actualizările live…'}
-                      {socket === 'offline' && 'Fără actualizări live — reîncerc…'}
-                    </p>
                     {events.length > 0 && (
                       <ol className="sim__events" aria-label="Evenimente de la detectoare">
                         {events.map((e) => (

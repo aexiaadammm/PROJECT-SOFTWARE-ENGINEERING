@@ -2,7 +2,8 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import BuildingPage, { changedRouteAlert, roomOptions } from './BuildingPage';
-import type { EvacRoute, FireState } from '../api';
+import type { EvacRoute, FireState, Role } from '../api';
+import { AuthProvider } from '../auth';
 import { indexAreas } from '../fireGeo';
 import { FakeWebSocket } from '../test/fakeWebSocket';
 import {
@@ -21,21 +22,25 @@ function ShowLocation() {
   return <output data-testid="location">{loc.pathname + loc.search}</output>;
 }
 
-function renderPage(url = '/buildings/1') {
+/** Pagina clădirii, cu rolul dat (implicit ocupant, fără token). */
+function renderPage(url = '/buildings/1', role: Role = 'OCCUPANT') {
+  const token = role === 'OCCUPANT' ? null : `tok-${role.toLowerCase()}`;
   return render(
-    <MemoryRouter initialEntries={[url]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-      <Routes>
-        <Route
-          path="/buildings/:id"
-          element={
-            <>
-              <BuildingPage />
-              <ShowLocation />
-            </>
-          }
-        />
-      </Routes>
-    </MemoryRouter>,
+    <AuthProvider initial={{ role, token }}>
+      <MemoryRouter initialEntries={[url]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <Routes>
+          <Route
+            path="/buildings/:id"
+            element={
+              <>
+                <BuildingPage />
+                <ShowLocation />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    </AuthProvider>,
   );
 }
 
@@ -306,8 +311,19 @@ describe('BuildingPage — incendiu simulat', () => {
     expect(screen.queryByTestId('route')).not.toBeInTheDocument();
   });
 
-  it('panoul Simulare pornește, oprește și resetează focul', async () => {
+  it('ocupantul nu vede panoul Simulare (dar vede focul și alertele)', async () => {
     renderPage();
+    const ws = await liveSocket();
+
+    act(() => ws.push(fireState({ 101: 'FIRE' })));
+
+    expect(await screen.findByTestId('fire-room-101')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Simulare' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Pornește foc în camera aleasă' })).not.toBeInTheDocument();
+  });
+
+  it('panoul Simulare (admin) pornește, oprește și resetează focul, cu tokenul adminului', async () => {
+    renderPage('/buildings/1', 'ADMIN');
     await liveSocket();
     const startBtn = screen.getByRole('button', { name: 'Pornește foc în camera aleasă' });
     expect(startBtn).toBeDisabled();
@@ -317,6 +333,8 @@ describe('BuildingPage — incendiu simulat', () => {
     await userEvent.click(startBtn);
 
     expect(posts[0]).toEqual({ url: expect.stringContaining('/api/fire/start'), body: { floorId: 10, roomId: 103 } });
+    const startCall = vi.mocked(fetch).mock.calls.find(([u]) => String(u).endsWith('/api/fire/start'))!;
+    expect((startCall[1]!.headers as Record<string, string>).Authorization).toBe('Bearer tok-admin');
     expect(await screen.findByText('Incendiu în desfășurare · pasul 0 · la fiecare 5 s')).toBeInTheDocument();
     expect(screen.getByTestId('fire-room-103')).toHaveClass('plan__fire--smoke');
     expect(startBtn).toBeDisabled();
@@ -334,7 +352,7 @@ describe('BuildingPage — incendiu simulat', () => {
   it('arată eroarea backend-ului la pornire (409)', async () => {
     backend.fire = fireState({ 101: 'SMOKE' });
     backend.fire = { ...backend.fire, status: 'STOPPED' };
-    renderPage();
+    renderPage('/buildings/1', 'ADMIN');
     await liveSocket();
     await chooseRoom103();
     backend.fire = { ...backend.fire, status: 'RUNNING' };
@@ -345,7 +363,7 @@ describe('BuildingPage — incendiu simulat', () => {
   });
 
   it('afișează evenimentele detectoarelor primite pe WebSocket', async () => {
-    renderPage();
+    renderPage('/buildings/1', 'ADMIN');
     const ws = await liveSocket();
 
     act(() =>
@@ -376,8 +394,19 @@ describe('changedRouteAlert', () => {
     });
   });
 
+  it('fără cameră blocată pe drum și cu aceeași ieșire nu e alertă (doar ajustare)', () => {
+    const adjusted = { ...routeFrom103ToExit2, exit: routeFrom103ViaHol.exit };
+    expect(changedRouteAlert(routeFrom103ViaHol, adjusted, fireState({ 103: 'SMOKE' }), areas)).toBeNull();
+  });
+
+  it('focul din camera ta schimbă ieșirea', () => {
+    expect(changedRouteAlert(routeFrom103ViaHol, routeFrom103ToExit2, fireState({ 103: 'SMOKE' }), areas)?.title).toBe(
+      'Drum schimbat — focul e chiar în camera ta (BIROU)',
+    );
+  });
+
   it('fumul pe drumul vechi', () => {
-    expect(changedRouteAlert(routeFrom103ViaHol, routeFrom103ToExit2, fireState({ 101: 'SMOKE' }), areas).title).toBe(
+    expect(changedRouteAlert(routeFrom103ViaHol, routeFrom103ToExit2, fireState({ 101: 'SMOKE' }), areas)?.title).toBe(
       'Drum schimbat — fum pe drumul vechi (HOL)',
     );
   });

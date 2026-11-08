@@ -29,6 +29,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.MediaType;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -49,6 +50,8 @@ import com.fireevac.backend.fire.FireDtos.FireState;
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
+// Importul planurilor și simularea sunt acțiuni de administrator (permisiunile: auth/SecurityIntegrationTest).
+@WithMockUser(roles = "ADMIN")
 @Transactional
 class FireControllerIntegrationTest {
 

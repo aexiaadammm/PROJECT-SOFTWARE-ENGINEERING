@@ -77,6 +77,13 @@ export class ApiError extends Error {
   }
 }
 
+/** Tokenul rolului curent (pompier/admin), trimis în antetul Authorization. Îl setează AuthProvider. */
+let authToken: string | null = null;
+
+export function setAuthToken(token: string | null) {
+  authToken = token;
+}
+
 function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   return request<T>(path, { headers: { Accept: 'application/json' }, signal });
 }
@@ -91,8 +98,11 @@ function postJson<T>(path: string, body: unknown): Promise<T> {
 
 async function request<T>(path: string, init: RequestInit): Promise<T> {
   let res: Response;
+  const headers = authToken
+    ? { ...(init.headers as Record<string, string>), Authorization: `Bearer ${authToken}` }
+    : init.headers;
   try {
-    res = await fetch(`${API_URL}${path}`, init);
+    res = await fetch(`${API_URL}${path}`, { ...init, headers });
   } catch (e) {
     if ((e as Error).name === 'AbortError') throw e;
     throw new ApiError(0, `Serverul nu răspunde (${API_URL}). Backend-ul este pornit?`);
@@ -170,6 +180,37 @@ export const startFire = (floorId: number, roomId: number) =>
   postJson<FireState>('/api/fire/start', { floorId, roomId });
 export const stopFire = (floorId: number) => postJson<FireState>('/api/fire/stop', { floorId });
 export const resetFire = (floorId: number) => postJson<FireState>('/api/fire/reset', { floorId });
+
+// --- Roluri (DEMO) ---
+
+export type Role = 'OCCUPANT' | 'FIREFIGHTER' | 'ADMIN';
+
+/** Răspunsul de la POST /api/auth/login. */
+export interface AuthSession {
+  role: Role;
+  label: string;
+  token: string | null;
+  expires_at: string | null;
+}
+
+export const login = (role: Role, code?: string) => postJson<AuthSession>('/api/auth/login', { role, code });
+export const fetchMe = (signal?: AbortSignal) => getJson<AuthSession>('/api/auth/me', signal);
+
+/** Dispeceratul: etajele cu incendiu (doar pompier și admin). */
+export interface DispatchOverview {
+  at: string;
+  fires: {
+    floor_id: number;
+    incident_id: number | null;
+    status: 'RUNNING' | 'STOPPED';
+    step: number;
+    burning_rooms: string[];
+    affected_rooms: number;
+  }[];
+}
+
+export const fetchDispatchOverview = (signal?: AbortSignal) =>
+  getJson<DispatchOverview>('/api/dispatch/overview', signal);
 
 /** Adresa STOMP a backend-ului (același server ca API-ul, schema ws/wss). */
 export const WS_URL = `${API_URL.replace(/^http/, 'ws')}/ws`;
