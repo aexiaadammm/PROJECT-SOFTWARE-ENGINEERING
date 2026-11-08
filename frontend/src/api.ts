@@ -22,9 +22,30 @@ export interface Building {
 }
 
 export interface Marker {
+  id?: number;
   pos: Point;
   block: string | null;
 }
+
+export interface Room {
+  id: number;
+  name: string;
+  type: string | null;
+  pos: Point;
+}
+
+/** Ruta de evacuare (GET /api/route). Coordonate în metri, ca planul. */
+export interface EvacRoute {
+  floor_id: number;
+  start: Point;
+  room: { id: number; name: string } | null;
+  exit: { id: number; number: number; label: string; block: string | null; pos: Point };
+  length_m: number;
+  points: Point[];
+}
+
+/** De unde pornește ruta: o cameră din plan sau un punct oarecare. */
+export type RouteStart = { roomId: number } | { x: number; y: number };
 
 /** Etajul complet (formatul floor.json). Coordonate în metri, (0,0) în colțul stânga-jos. */
 export interface FloorPlan {
@@ -37,7 +58,7 @@ export interface FloorPlan {
   walls: [number, number, number, number][];
   doors: { hinge: Point; closed_end: Point; open_end: Point; width_m: number | null }[];
   stairs: { bbox: [number, number, number, number] }[];
-  rooms: { name: string; type: string | null; pos: Point }[];
+  rooms: Room[];
   exits: Marker[];
   entrances: Marker[];
   evacuation_arrows: (Marker & { dir: Point | null })[];
@@ -83,6 +104,17 @@ export const fetchBuilding = (id: number | string, signal?: AbortSignal) =>
   getJson<Building>(`/api/buildings/${encodeURIComponent(id)}`, signal);
 export const fetchFloor = (id: number | string, signal?: AbortSignal) =>
   getJson<FloorPlan>(`/api/floors/${encodeURIComponent(id)}`, signal);
+
+export function fetchRoute(floorId: number, start: RouteStart, signal?: AbortSignal) {
+  const q = new URLSearchParams({ floorId: String(floorId) });
+  if ('roomId' in start) {
+    q.set('roomId', String(start.roomId));
+  } else {
+    q.set('x', start.x.toFixed(2));
+    q.set('y', start.y.toFixed(2));
+  }
+  return getJson<EvacRoute>(`/api/route?${q}`, signal);
+}
 
 export function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);

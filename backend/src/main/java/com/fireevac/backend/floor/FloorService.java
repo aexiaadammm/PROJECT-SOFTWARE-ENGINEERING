@@ -2,6 +2,7 @@ package com.fireevac.backend.floor;
 
 import java.util.Optional;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,11 +28,14 @@ public class FloorService {
 	private final FloorRepository floors;
 	private final FloorElementRepository elements;
 	private final BuildingService buildings;
+	private final ApplicationEventPublisher events;
 
-	public FloorService(FloorRepository floors, FloorElementRepository elements, BuildingService buildings) {
+	public FloorService(FloorRepository floors, FloorElementRepository elements, BuildingService buildings,
+			ApplicationEventPublisher events) {
 		this.floors = floors;
 		this.elements = elements;
 		this.buildings = buildings;
+		this.events = events;
 	}
 
 	/**
@@ -42,7 +46,10 @@ public class FloorService {
 	public FloorImportResultDto importFloor(Long buildingId, FloorPlanDto plan) {
 		buildings.getEntity(buildingId); // 404 dacă nu există
 		Optional<Floor> existing = floors.findByBuildingIdAndLevel(buildingId, plan.level());
-		existing.ifPresent(old -> floors.deleteWithElements(old.getId()));
+		existing.ifPresent(old -> {
+			floors.deleteWithElements(old.getId());
+			events.publishEvent(new FloorReplacedEvent(old.getId()));
+		});
 		Building building = buildings.getEntity(buildingId); // reîncărcată: sesiunea a fost golită la ștergere
 
 		Floor floor = floors.save(FloorPlanMapper.toFloor(building, plan));

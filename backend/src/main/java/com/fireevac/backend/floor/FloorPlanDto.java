@@ -58,11 +58,14 @@ public record FloorPlanDto(
 	}
 
 	@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-	public record RoomDto(@NotBlank String name, String type, @NotNull @Size(min = 2, max = 2) List<@NotNull Double> pos) {
+	public record RoomDto(
+			@Schema(accessMode = Schema.AccessMode.READ_ONLY, description = "Ignorat la import; folosit ca roomId în /api/route") Long id,
+			@NotBlank String name, String type, @NotNull @Size(min = 2, max = 2) List<@NotNull Double> pos) {
 	}
 
 	@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-	public record MarkerDto(@NotNull @Size(min = 2, max = 2) List<@NotNull Double> pos, String block) {
+	public record MarkerDto(@Schema(accessMode = Schema.AccessMode.READ_ONLY, description = "Ignorat la import") Long id,
+			@NotNull @Size(min = 2, max = 2) List<@NotNull Double> pos, String block) {
 	}
 
 	@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)

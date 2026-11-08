@@ -93,7 +93,7 @@ final class FloorPlanMapper {
 				map(e.stairs(), s -> new StairDto(List.of(s.getMinX(), s.getMinY(), s.getMaxX(), s.getMaxY()),
 						s.getAxis(), s.getTreads(), s.getTreadM(), s.getRisers(), s.getRiserM(),
 						point(s.getNoteX(), s.getNoteY()))),
-				map(e.rooms(), r -> new RoomDto(r.getName(), r.getType(), List.of(r.getX(), r.getY()))),
+				map(e.rooms(), r -> new RoomDto(r.getId(), r.getName(), r.getType(), List.of(r.getX(), r.getY()))),
 				map(e.exits(), FloorPlanMapper::marker),
 				map(e.entrances(), FloorPlanMapper::marker),
 				map(e.evacuationArrows(), a -> new ArrowDto(List.of(a.getX(), a.getY()), a.getBlock(),
@@ -104,7 +104,7 @@ final class FloorPlanMapper {
 	}
 
 	private static MarkerDto marker(PointElement p) {
-		return new MarkerDto(List.of(p.getX(), p.getY()), p.getBlock());
+		return new MarkerDto(p.getId(), List.of(p.getX(), p.getY()), p.getBlock());
 	}
 
 	private static List<Double> point(Double x, Double y) {

@@ -132,9 +132,17 @@ class FloorImportIntegrationTest {
 
 		JsonNode a = json.readTree(exported);
 		JsonNode b = json.readTree(mvc.perform(get("/api/floors/{id}", id2)).andReturn().getResponse().getContentAsString());
-		((ObjectNode) a).remove("id");
-		((ObjectNode) b).remove("id");
+		// Id-urile (etaj, camere, ieșiri...) sunt noi la reimport; restul trebuie să fie identic.
+		removeIds(a);
+		removeIds(b);
 		org.assertj.core.api.Assertions.assertThat(b).isEqualTo(a);
+	}
+
+	static void removeIds(JsonNode node) {
+		if (node instanceof ObjectNode o) {
+			o.remove("id");
+		}
+		node.forEach(FloorImportIntegrationTest::removeIds);
 	}
 
 	@Test

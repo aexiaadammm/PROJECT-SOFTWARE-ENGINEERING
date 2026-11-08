@@ -439,3 +439,108 @@ a {
 .legend--exit {
   background: var(--exit);
 }
+.legend--here {
+  background: var(--accent);
+  margin-left: 0.75rem;
+}
+
+/* --- Ruta de evacuare --- */
+.plan__svg--pick {
+  cursor: crosshair;
+  touch-action: manipulation;
+}
+.plan__room {
+  fill: var(--muted);
+  font-size: 0.45px;
+  text-anchor: middle;
+  dominant-baseline: middle;
+  pointer-events: none;
+  user-select: none;
+}
+.plan__exit-number {
+  fill: #04130a;
+  font-size: 0.8px;
+  font-weight: 800;
+  text-anchor: middle;
+  dominant-baseline: central;
+  pointer-events: none;
+}
+/* Contur închis sub linia verde, ca ruta să se vadă peste pereții deschiși la culoare. */
+.plan__route-casing {
+  fill: none;
+  stroke: #04130a;
+  stroke-width: 0.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.plan__route {
+  fill: none;
+  stroke: var(--exit);
+  stroke-width: 0.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1 0.7;
+  animation: route-flow 0.9s linear infinite;
+}
+/* Liniuțele curg spre ieșire. */
+@keyframes route-flow {
+  to {
+    stroke-dashoffset: -1.7;
+  }
+}
+.plan__exit-chosen {
+  fill: none;
+  stroke: var(--exit);
+  stroke-width: 0.3;
+}
+.plan__here {
+  fill: var(--accent);
+  stroke: #fff;
+  stroke-width: 0.2;
+}
+.plan__here-pulse {
+  fill: var(--accent);
+  opacity: 0.25;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: here-pulse 1.6s ease-out infinite;
+}
+@keyframes here-pulse {
+  from {
+    transform: scale(0.5);
+    opacity: 0.5;
+  }
+  to {
+    transform: scale(1.4);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .plan__route,
+  .plan__here-pulse {
+    animation: none;
+  }
+  .plan__route {
+    stroke-dasharray: none;
+  }
+}
+
+.route-status {
+  min-height: 2.75rem;
+  margin-bottom: 0.75rem;
+}
+.route-result {
+  margin: 0;
+  padding: 0.625rem 0.875rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--exit);
+  background: #0c1f14;
+}
+.route-result__exit {
+  color: var(--exit);
+  font-weight: 800;
+  font-size: 1.25rem;
+}
+.field--room {
+  margin: 1rem 0 0;
+}

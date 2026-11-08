@@ -1,7 +1,40 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { errorMessage, fetchBuilding, fetchFloor, type Building, type FloorPlan, type FloorSummary } from '../api';
+import {
+  errorMessage,
+  fetchBuilding,
+  fetchFloor,
+  fetchRoute,
+  type Building,
+  type EvacRoute,
+  type FloorPlan,
+  type FloorSummary,
+  type Point,
+  type Room,
+  type RouteStart,
+} from '../api';
 import FloorPlanPreview from '../components/FloorPlanPreview';
+
+/** Punctul de plecare ales: camera (din listă sau click lângă etichetă) sau un punct oarecare. */
+interface Pick {
+  start: RouteStart;
+  point: Point;
+}
+
+/** Camerele ordonate alfabetic; numele care se repetă (ex. „BIROU”) primesc un număr. */
+export function roomOptions(rooms: Room[]): { id: number; label: string }[] {
+  const sorted = [...rooms].sort(
+    (a, b) => a.name.localeCompare(b.name, 'ro') || b.pos[1] - a.pos[1] || a.pos[0] - b.pos[0],
+  );
+  const total = new Map<string, number>();
+  for (const r of sorted) total.set(r.name, (total.get(r.name) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  return sorted.map((r) => {
+    const n = (seen.get(r.name) ?? 0) + 1;
+    seen.set(r.name, n);
+    return { id: r.id, label: (total.get(r.name) ?? 0) > 1 ? `${r.name} ${n}` : r.name };
+  });
+}
 
 function floorLabel(f: FloorSummary): string {
   if (f.level === 0) return 'Parter';
@@ -21,6 +54,10 @@ export default function BuildingPage() {
   const [error, setError] = useState<string | null>(null);
   const [plan, setPlan] = useState<FloorPlan | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
+  const [pick, setPick] = useState<Pick | null>(null);
+  const [route, setRoute] = useState<EvacRoute | null>(null);
+  const [routeError, setRouteError] = useState<string | null>(null);
+  const [routeLoading, setRouteLoading] = useState(false);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -44,6 +81,7 @@ export default function BuildingPage() {
     const ctrl = new AbortController();
     setPlan(null);
     setPlanError(null);
+    setPick(null);
     fetchFloor(selectedId, ctrl.signal)
       .then(setPlan)
       .catch((e) => {
@@ -52,9 +90,45 @@ export default function BuildingPage() {
     return () => ctrl.abort();
   }, [selectedId]);
 
+  useEffect(() => {
+    setRoute(null);
+    setRouteError(null);
+    if (!pick || selectedId === undefined) {
+      setRouteLoading(false);
+      return;
+    }
+    const ctrl = new AbortController();
+    setRouteLoading(true);
+    fetchRoute(selectedId, pick.start, ctrl.signal)
+      .then((r) => {
+        setRoute(r);
+        setRouteLoading(false);
+      })
+      .catch((e) => {
+        if (e.name === 'AbortError') return;
+        setRouteError(errorMessage(e));
+        setRouteLoading(false);
+      });
+    return () => ctrl.abort();
+  }, [pick, selectedId]);
+
+  const rooms = useMemo(() => roomOptions(plan?.rooms ?? []), [plan]);
+  const selectedRoomId = pick && 'roomId' in pick.start ? pick.start.roomId : null;
+
   function selectFloor(floorId: number) {
     setParams({ floor: String(floorId) }, { replace: true });
   }
+
+  function selectRoom(roomId: number) {
+    const room = plan?.rooms.find((r) => r.id === roomId);
+    if (room) setPick({ start: { roomId }, point: room.pos });
+  }
+
+  function pickOnPlan(p: Point, room: Room | null) {
+    setPick(room ? { start: { roomId: room.id }, point: room.pos } : { start: { x: p[0], y: p[1] }, point: p });
+  }
+
+  const roomLabel = selectedRoomId !== null ? rooms.find((r) => r.id === selectedRoomId)?.label : null;
 
   return (
     <main className="page">
@@ -114,6 +188,23 @@ export default function BuildingPage() {
                     </li>
                   ))}
                 </ul>
+
+                {plan && rooms.length > 0 && (
+                  <label className="field field--room">
+                    <span>Camera în care te afli</span>
+                    <select
+                      value={selectedRoomId ?? ''}
+                      onChange={(e) => e.target.value && selectRoom(Number(e.target.value))}
+                    >
+                      <option value="">— alege camera sau apasă pe plan —</option>
+                      {rooms.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
               </section>
 
               <section className="card card--plan" aria-labelledby="plan-heading" aria-busy={!plan && !planError}>
@@ -147,7 +238,22 @@ export default function BuildingPage() {
                         <dd>{plan.doors.length}</dd>
                       </div>
                     </dl>
-                    <FloorPlanPreview plan={plan} />
+                    <div className="route-status" role="status" aria-live="polite" aria-label="Ruta de evacuare">
+                      {!pick && <span className="muted">Alege camera din listă sau apasă pe plan unde te afli.</span>}
+                      {routeLoading && <span className="muted">Se calculează ruta…</span>}
+                      {route && (
+                        <p className="route-result">
+                          <span className="route-result__exit">
+                            {route.exit.label} — {Math.round(route.length_m)} m
+                          </span>
+                          <span className="muted">
+                            {roomLabel ? ` din ${roomLabel}` : ' din punctul ales'} · urmează linia verde
+                          </span>
+                        </p>
+                      )}
+                      {routeError && <p className="notice">{routeError}</p>}
+                    </div>
+                    <FloorPlanPreview plan={plan} route={route} start={pick?.point ?? null} onPick={pickOnPlan} />
                   </>
                 )}
               </section>

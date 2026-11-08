@@ -1,4 +1,4 @@
-import type { Building, FloorPlan } from '../api';
+import type { Building, EvacRoute, FloorPlan } from '../api';
 
 /** Date de test (nu sunt reale). */
 export const building: Building = {
@@ -26,7 +26,11 @@ export function floorPlan(id: number, exits: number): FloorPlan {
     ],
     doors: [],
     stairs: [],
-    rooms: [{ name: 'HOL', type: 'HOL', pos: [5, 4] }],
+    rooms: [
+      { id: 101, name: 'HOL', type: 'HOL', pos: [5, 4] },
+      { id: 102, name: 'BIROU', type: 'BIROU', pos: [2, 6] },
+      { id: 103, name: 'BIROU', type: 'BIROU', pos: [8, 6] },
+    ],
     exits: Array.from({ length: exits }, (_, i) => ({ pos: [i, 0] as [number, number], block: 'Exit' })),
     entrances: [],
     evacuation_arrows: [],
@@ -35,6 +39,20 @@ export function floorPlan(id: number, exits: number): FloorPlan {
     detectors: [],
   };
 }
+
+/** Rută de test de pe etajul 10, din camera HOL până la ieșirea 1. */
+export const routeFromHol: EvacRoute = {
+  floor_id: 10,
+  start: [5, 4],
+  room: { id: 101, name: 'HOL' },
+  exit: { id: 7, number: 1, label: 'Ieșirea 1', block: 'Exit', pos: [0, 0] },
+  length_m: 23.4,
+  points: [
+    [5, 4],
+    [2, 2],
+    [0, 0],
+  ],
+};
 
 /** fetch fals: răspunde după URL. */
 export function mockFetch(routes: Record<string, unknown>) {
