@@ -25,10 +25,12 @@ public class RouteService {
 
 	private final NavGraphCache graphs;
 	private final List<RoomCostSource> sources;
+	private final List<RoomHazardSource> hazardSources;
 
-	public RouteService(NavGraphCache graphs, List<RoomCostSource> sources) {
+	public RouteService(NavGraphCache graphs, List<RoomCostSource> sources, List<RoomHazardSource> hazardSources) {
 		this.graphs = graphs;
 		this.sources = sources;
+		this.hazardSources = hazardSources;
 	}
 
 	public RouteDto fromRoom(long floorId, long roomId, List<BlockedZone> zones) {
@@ -39,13 +41,13 @@ public class RouteService {
 					"Camera " + roomId + " nu există pe etajul " + floorId);
 		}
 		HazardMap h = hazardMap(floorId, nav);
-		return toDto(floorId, room, run(() -> RouteFinder.fromRoom(nav.graph(), roomId, zones, h)));
+		return toDto(floorId, nav, room, run(() -> RouteFinder.fromRoom(nav.graph(), roomId, zones, h)));
 	}
 
 	public RouteDto fromPoint(long floorId, double x, double y, List<BlockedZone> zones) {
 		FloorNav nav = graphs.get(floorId);
 		HazardMap h = hazardMap(floorId, nav);
-		return toDto(floorId, null, run(() -> RouteFinder.fromPoint(nav.graph(), new Pt(x, y), zones, h)));
+		return toDto(floorId, nav, null, run(() -> RouteFinder.fromPoint(nav.graph(), new Pt(x, y), zones, h)));
 	}
 
 	/** De unde intră pompierii: o intrare marcată în plan sau, dacă nu sunt, o ieșire. */
@@ -120,13 +122,41 @@ public class RouteService {
 		}
 	}
 
-	private static RouteDto toDto(long floorId, Place room, Route r) {
+	private RouteDto toDto(long floorId, FloorNav nav, Place room, Route r) {
 		Place e = r.exit();
 		int number = r.exitIndex() + 1;
-		RouteDto.ExitRef exit = new RouteDto.ExitRef(e.id(), number, "Ieșirea " + number, e.name(), RouteDto.xy(e.pos()));
+		String label = "Ieșirea " + number;
+		RouteDto.ExitRef exit = new RouteDto.ExitRef(e.id(), number, label, e.name(), RouteDto.xy(e.pos()));
+		List<NavInstructions.Step> steps = NavInstructions.build(r.points(),
+				NavInstructions.plan(nav.rooms(), nav.geometry()), hazardRooms(floorId, nav),
+				room != null ? room.name() : null, label);
 		return new RouteDto(floorId, RouteDto.xy(r.points().get(0)),
 				room != null ? new RouteDto.RoomRef(room.id(), room.name()) : null, exit,
-				Math.round(r.lengthM() * 10) / 10.0, r.points().stream().map(RouteDto::xy).toList());
+				Math.round(r.lengthM() * 10) / 10.0, r.points().stream().map(RouteDto::xy).toList(),
+				steps.stream().map(RouteService::stepDto).toList());
+	}
+
+	private List<NavInstructions.HazardRoom> hazardRooms(long floorId, FloorNav nav) {
+		Map<Long, Hazard> worst = new HashMap<>();
+		for (RoomHazardSource source : hazardSources) {
+			source.roomHazards(floorId).forEach((id, h) -> worst.merge(id, h, (a, b) -> a.ordinal() >= b.ordinal() ? a : b));
+		}
+		Map<Long, String> names = new HashMap<>();
+		nav.rooms().rooms().forEach(p -> names.put(p.id(), p.name()));
+		List<NavInstructions.HazardRoom> out = new java.util.ArrayList<>();
+		worst.forEach((id, h) -> {
+			if (names.containsKey(id)) {
+				out.add(new NavInstructions.HazardRoom(id, names.get(id), h, nav.rooms().nodesIn(id)));
+			}
+		});
+		return out;
+	}
+
+	private static RouteDto.StepDto stepDto(NavInstructions.Step s) {
+		NavInstructions.NearHazard h = s.hazard();
+		RouteDto.HazardDto hazard = h == null ? null
+				: new RouteDto.HazardDto(h.roomId(), h.room(), h.state().name(), h.distanceM(), h.side().code, h.text());
+		return new RouteDto.StepDto(s.type(), s.distanceM(), s.text(), s.landmark(), RouteDto.xy(s.point()), hazard);
 	}
 
 }

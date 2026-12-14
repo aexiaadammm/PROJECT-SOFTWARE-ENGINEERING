@@ -33,6 +33,7 @@ import com.fireevac.backend.route.Hazard;
 import com.fireevac.backend.route.NavGraphCache;
 import com.fireevac.backend.route.Pt;
 import com.fireevac.backend.route.RoomCostSource;
+import com.fireevac.backend.route.RoomHazardSource;
 import com.fireevac.backend.route.RoomMap;
 
 import jakarta.annotation.PreDestroy;
@@ -45,7 +46,7 @@ import jakarta.annotation.PreDestroy;
  * {@link RoomCostSource}. Resetarea anunță {@link FireResetEvent}.
  */
 @Service
-public class FireSimulationService implements RoomCostSource {
+public class FireSimulationService implements RoomCostSource, RoomHazardSource {
 
 	public static final String TOPIC = "/topic/floor/";
 
@@ -228,6 +229,7 @@ public class FireSimulationService implements RoomCostSource {
 	}
 
 	/** Starea camerelor atinse de foc pe etaj (camerele libere lipsesc). */
+	@Override
 	public Map<Long, Hazard> roomHazards(long floorId) {
 		FloorFire fire = fires.get(floorId);
 		return fire == null ? Map.of() : Map.copyOf(fire.levels);

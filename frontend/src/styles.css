@@ -1312,3 +1312,75 @@ body:has(.occupant-bar) .page {
   background: var(--rescue);
   border-radius: 3px;
 }
+
+/* --- Pașii rutei (ca la un GPS) --- */
+.route-steps {
+  margin-top: 1rem;
+}
+.route-steps__title {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+}
+.route-steps__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+.route-step {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+  padding: 0.625rem 0.75rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.route-step__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 1.25rem;
+  font-weight: 800;
+  line-height: 1;
+}
+.route-step__body {
+  min-width: 0;
+}
+.route-step__text {
+  margin: 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.route-step__walk {
+  margin: 0.125rem 0 0;
+  font-size: 0.9rem;
+}
+.route-step__hazard {
+  margin: 0.25rem 0 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.route-step__hazard--smoke {
+  color: var(--smoke);
+}
+.route-step__hazard--heat {
+  color: var(--heat);
+}
+.route-step__hazard--fire {
+  color: var(--fire);
+}
+.route-step--arrive {
+  border-color: var(--exit);
+  background: #0c1f14;
+}
+.route-step--arrive .route-step__icon {
+  color: var(--exit);
+  border-color: var(--exit);
+}

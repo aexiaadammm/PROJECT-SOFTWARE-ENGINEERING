@@ -179,6 +179,30 @@ class FireControllerIntegrationTest {
 	}
 
 	@Test
+	void routeStepsNameTheDoorsAndTheNearestSmoke() throws Exception {
+		route("A").andExpect(jsonPath("$.steps[*].hazard", everyItem(is((Object) null)))); // fără foc
+		start("B"); // fum în B (est)
+
+		JsonNode steps = json.readTree(route("A").andExpect(status().isOk()).andReturn().getResponse().getContentAsString())
+			.get("steps");
+		JsonNode first = steps.get(0);
+		JsonNode last = steps.get(steps.size() - 1);
+		assertThat(first.get("type").asText()).isEqualTo("start");
+		assertThat(first.get("text").asText()).isEqualTo("Pornește din A");
+		assertThat(steps.findValuesAsText("text")).anyMatch(t -> t.startsWith("Ieși pe ușă în HOL VEST și "));
+		assertThat(last.get("type").asText()).isEqualTo("arrive");
+		assertThat(last.get("text").asText()).isEqualTo("Ieșirea 1 — ai ajuns în siguranță");
+		assertThat(last.get("distance_m").asDouble()).isZero();
+		assertThat(last.get("point").size()).isEqualTo(2);
+		// La ieșirea din vest, cu fața spre vest, fumul din B (est) e în spate.
+		JsonNode hazard = last.get("hazard");
+		assertThat(hazard.get("room").asText()).isEqualTo("B");
+		assertThat(hazard.get("state").asText()).isEqualTo("SMOKE");
+		assertThat(hazard.get("direction").asText()).isEqualTo("behind");
+		assertThat(hazard.get("text").asText()).startsWith("Fum la ").endsWith(" m în spate (B)");
+	}
+
+	@Test
 	void afterResetThereIsNoFire() throws Exception {
 		long incidentId = incidentId(start("HOL VEST"));
 		fire.step(floorId);

@@ -23,6 +23,7 @@ import {
 } from '../api';
 import FloorPlanPreview from '../components/FloorPlanPreview';
 import OccupantActions from '../components/OccupantActions';
+import RouteSteps from '../components/RouteSteps';
 import { useAuth } from '../auth';
 import { subscribeTopics, type SocketStatus } from '../fireSocket';
 import {
@@ -571,6 +572,7 @@ export default function BuildingPage() {
                       blocked={(blocked?.rooms ?? []).map((r) => r.room_id)}
                       onPick={pickOnPlan}
                     />
+                    {route?.steps && <RouteSteps steps={route.steps} />}
                   </>
                 )}
               </section>

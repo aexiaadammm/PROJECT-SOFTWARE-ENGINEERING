@@ -1,0 +1,26 @@
+sequenceDiagram
+    autonumber
+    actor O as Ocupant
+    participant UI as Frontend (React)
+    participant RC as RouteController
+    participant RS as RouteService (A*)
+    participant NG as NavGraph
+    participant FS as FireSimulationService
+    participant BD as BD (PostgreSQL)
+
+    O->>UI: Alege clădirea, etajul și camera
+    UI->>RC: GET /api/route?floorId&roomId
+    RC->>RS: calculeazăRuta(etaj, cameră)
+    RS->>NG: graful etajului (din cache)
+    alt graful nu e în cache
+        NG->>BD: citește pereți, uși, camere, ieșiri
+        BD-->>NG: date etaj
+        NG->>NG: construiește noduri și muchii (fără a tăia pereți)
+    end
+    NG-->>RS: graf de navigare
+    RS->>FS: starea curentă a focului
+    FS-->>RS: camere cu foc / fum / căldură
+    RS->>RS: A*: blochează focul, cost mare pentru fum
+    RS-->>RC: puncte rută, metri, ieșire, pași
+    RC-->>UI: 200 OK (RouteDto)
+    UI-->>O: linia verde + „Ieșirea 1 — 8 m”

@@ -34,8 +34,8 @@ import com.fireevac.backend.route.FloorGeometry.Segment;
 @Component
 public class NavGraphCache {
 
-	/** Graful unui etaj, camerele lui și intrările pentru pompieri (marcate în plan). */
-	public record FloorNav(NavGraph graph, RoomMap rooms, List<Place> entrances) {
+	/** Graful unui etaj, camerele lui, intrările pentru pompieri (marcate în plan) și geometria (uși, scări). */
+	public record FloorNav(NavGraph graph, RoomMap rooms, List<Place> entrances, FloorGeometry geometry) {
 	}
 
 	private static final Logger log = LoggerFactory.getLogger(NavGraphCache.class);
@@ -68,7 +68,7 @@ public class NavGraphCache {
 			.stream()
 			.map(e -> new Place(e.getId(), e.getBlock(), new Pt(e.getX(), e.getY())))
 			.toList();
-		FloorNav nav = new FloorNav(g, rooms, entrances);
+		FloorNav nav = new FloorNav(g, rooms, entrances, geometry);
 		cache.put(floorId, nav);
 		return nav;
 	}

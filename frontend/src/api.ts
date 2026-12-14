@@ -42,6 +42,38 @@ export interface EvacRoute {
   exit: { id: number; number: number; label: string; block: string | null; pos: Point };
   length_m: number;
   points: Point[];
+  /** Instrucțiunile pas cu pas (lipsesc la backend-uri mai vechi). */
+  steps?: RouteStep[];
+}
+
+export type RouteStepType =
+  | 'start'
+  | 'straight'
+  | 'slight-left'
+  | 'turn-left'
+  | 'slight-right'
+  | 'turn-right'
+  | 'u-turn'
+  | 'arrive';
+
+/** Cel mai apropiat pericol (SIMULAT) față de un pas, cu direcția față de sensul de mers. */
+export interface RouteHazard {
+  room_id: number;
+  room: string;
+  state: 'SMOKE' | 'HEAT' | 'FIRE';
+  distance_m: number;
+  direction: 'ahead' | 'left' | 'right' | 'behind' | 'here';
+  text: string;
+}
+
+/** Un pas de navigare: ce faci aici și cât mergi până la pasul următor. */
+export interface RouteStep {
+  type: RouteStepType;
+  distance_m: number;
+  text: string;
+  landmark: string | null;
+  point: Point;
+  hazard: RouteHazard | null;
 }
 
 /** De unde pornește ruta: o cameră din plan sau un punct oarecare. */

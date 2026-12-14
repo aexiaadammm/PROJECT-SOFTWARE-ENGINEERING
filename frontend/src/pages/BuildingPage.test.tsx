@@ -15,6 +15,7 @@ import {
   routeFrom103ToExit2,
   routeFrom103ViaHol,
   routeFromHol,
+  stepsFromHol,
 } from '../test/fixtures';
 
 function ShowLocation() {
@@ -132,6 +133,30 @@ describe('BuildingPage — ruta de evacuare', () => {
     const route = screen.getByTestId('route');
     expect(route.querySelector('.plan__route')).toHaveAttribute('points', '5,4 2,6 0,8');
     expect(screen.getByTestId('start-marker')).toBeInTheDocument();
+  });
+
+  it('afișează pașii rutei sub plan, când backend-ul îi trimite', async () => {
+    fetch = mockFetch({
+      '/api/buildings/1': building,
+      '/api/floors/10': floorPlan(10, 4),
+      '/api/route?floorId=10&roomId=101': { ...routeFromHol, steps: stepsFromHol },
+    });
+    renderPage();
+
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Camera în care te afli' }), '101');
+
+    const steps = await screen.findByRole('region', { name: 'Pașii spre ieșire' });
+    expect(within(steps).getAllByRole('listitem')).toHaveLength(3);
+    expect(steps).toHaveTextContent('Ieși pe ușă în HOL RECEPTIE și virează la stânga');
+    expect(steps).toHaveTextContent('Ieșirea 1 — ai ajuns în siguranță');
+  });
+
+  it('fără pași în răspuns (backend vechi), pagina arată doar ruta', async () => {
+    renderPage();
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Camera în care te afli' }), '101');
+
+    expect(await screen.findByText('Ieșirea 1 — 23 m')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Pașii spre ieșire' })).not.toBeInTheDocument();
   });
 
   it('click oriunde pe plan cere ruta din acel punct', async () => {

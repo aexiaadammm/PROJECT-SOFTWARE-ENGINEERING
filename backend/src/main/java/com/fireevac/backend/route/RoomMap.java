@@ -92,6 +92,21 @@ public final class RoomMap {
 		return rooms.get(nodeRoom[node]).id();
 	}
 
+	/** Pozițiile nodurilor din cameră (pentru distanța până la ea), sau o listă goală. */
+	public List<Pt> nodesIn(long roomId) {
+		Integer idx = index.get(roomId);
+		List<Pt> out = new ArrayList<>();
+		if (idx == null) {
+			return out;
+		}
+		for (int i = 0; i < nodeRoom.length; i++) {
+			if (nodeRoom[i] == idx) {
+				out.add(graph.nodes[i]);
+			}
+		}
+		return out;
+	}
+
 	int nearestNode(Pt p, double r) {
 		int best = -1;
 		double bestD = Double.POSITIVE_INFINITY;

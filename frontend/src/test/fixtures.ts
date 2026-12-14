@@ -1,4 +1,13 @@
-import type { Building, EvacRoute, FireState, FloorPlan, Point, RoomAreas, RoomFireState } from '../api';
+import type {
+  Building,
+  EvacRoute,
+  FireState,
+  FloorPlan,
+  Point,
+  RoomAreas,
+  RoomFireState,
+  RouteStep,
+} from '../api';
 
 /** Date de test (nu sunt reale). */
 export const building: Building = {
@@ -53,6 +62,48 @@ export const routeFromHol: EvacRoute = {
     [0, 0],
   ],
 };
+
+/** Pașii rutei din HOL (forma răspunsului GET /api/route); pericolele sunt SIMULATE. */
+export const stepsFromHol: RouteStep[] = [
+  {
+    type: 'start',
+    distance_m: 4.2,
+    text: 'Pornește din HOL',
+    landmark: 'HOL',
+    point: [5, 4],
+    hazard: {
+      room_id: 102,
+      room: 'BIROU',
+      state: 'SMOKE',
+      distance_m: 3.1,
+      direction: 'right',
+      text: 'Fum la 3 m în dreapta (BIROU)',
+    },
+  },
+  {
+    type: 'turn-left',
+    distance_m: 2.8,
+    text: 'Ieși pe ușă în HOL RECEPTIE și virează la stânga',
+    landmark: 'HOL RECEPTIE',
+    point: [2, 2],
+    hazard: null,
+  },
+  {
+    type: 'arrive',
+    distance_m: 0,
+    text: 'Ieșirea 1 — ai ajuns în siguranță',
+    landmark: 'Ieșirea 1',
+    point: [0, 0],
+    hazard: {
+      room_id: 103,
+      room: 'BIROU',
+      state: 'FIRE',
+      distance_m: 9.2,
+      direction: 'behind',
+      text: 'Foc la 9 m în spate (BIROU)',
+    },
+  },
+];
 
 /**
  * Suprafețele camerelor de pe etajul 10 (plan 10 × 8 m): HOL în mijloc-jos, câte un BIROU în stânga-sus și
