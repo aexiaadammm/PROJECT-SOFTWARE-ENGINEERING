@@ -1,0 +1,21 @@
+sequenceDiagram
+    autonumber
+    actor U as Admin / Pompier
+    participant UI as Frontend (React)
+    participant AC as AuthController
+    participant SEC as Spring Security
+    participant BD as BD (PostgreSQL)
+
+    U->>UI: Alege rolul si introduce parola(admin-demo, pompier-demo)
+    UI->>AC: POST /api/auth/login {rol, cod}
+    AC->>SEC: verifică codul pentru rol
+    alt cod corect
+        SEC-->>AC: autentificat (ADMIN / FIREFIGHTER)
+        AC-->>UI: 200 OK + sesiune / token cu rolul
+        UI-->>U: deschide panoul de simulare sau dispeceratul
+    else cod greșit
+        SEC-->>AC: respins
+        AC-->>UI: 401 Unauthorized
+        UI-->>U: „Cod greșit”
+    end
+    Note over U,UI: Ocupantul intră fără cod (rol OCCUPANT)

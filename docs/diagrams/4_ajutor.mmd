@@ -1,0 +1,22 @@
+sequenceDiagram
+    autonumber
+    actor O as Ocupant
+    participant UO as Frontend Ocupant
+    participant OC as OccupantController
+    participant BD as BD (PostgreSQL)
+    participant WS as WebSocket (/topic/building/id/occupants)
+    participant UP as Frontend Pompier (Dispecerat)
+    actor P as Pompier
+
+    O->>UO: „Am nevoie de ajutor” (blocat)
+    UO->>OC: POST raport {cameră, tip}
+    OC->>BD: salvează OccupantReport (anonim, neconfirmat)
+    OC->>WS: publică raportul
+    OC-->>UO: 200 OK
+    UO-->>O: „Ajutorul a fost anunțat”
+    WS-->>UP: raport nou
+    UP-->>P: persoana apare în „Au nevoie de ajutor”
+    P->>UP: click pe persoană
+    UP->>OC: GET ruta de intrare (de la intrare la cameră)
+    OC-->>UP: ruta cea mai sigură, evitând focul
+    UP-->>P: ruta desenată pe plan

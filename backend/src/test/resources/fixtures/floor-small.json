@@ -1,0 +1,28 @@
+{
+ "source": "test-sintetic.dxf",
+ "floor": "parter",
+ "level": 0,
+ "title": "PLAN PARTER",
+ "units": "m",
+ "origin": "colțul stânga-jos al pereților = (0,0)",
+ "size_m": [10.0, 8.0],
+ "scale": {"factor": 2.0, "method": "test", "samples": [2.0], "check_door_width_median_m": 0.9},
+ "walls": [[0.0, 0.0, 10.0, 0.0], [10.0, 0.0, 10.0, 8.0], [0.0, 8.0, 0.0, 0.0]],
+ "doors": [{"hinge": [4.0, 0.0], "closed_end": [4.9, 0.0], "open_end": [4.0, 0.9], "width_m": 0.9, "leaf_found": true}],
+ "stairs": [
+  {"bbox": [7.0, 5.0, 9.0, 7.5], "axis": "y", "treads": 8, "tread_m": 0.3, "risers": 9, "riser_m": 0.17, "note_pos": [8.0, 6.0]},
+  {"bbox": [1.0, 1.0, 2.0, 2.0], "axis": "x", "treads": 2, "tread_m": 0.3, "risers": 3, "riser_m": 0.17, "note_pos": null}
+ ],
+ "exits": [{"pos": [4.5, 0.0], "block": "Exit"}],
+ "entrances": [{"pos": [4.5, 0.1], "block": "Intrare pompieri"}],
+ "evacuation_arrows": [
+  {"pos": [5.0, 4.0], "block": "Sageata evacuare", "dir": [0.0, -1.0]},
+  {"pos": [6.0, 4.0], "block": "Sageata evacuare", "dir": null}
+ ],
+ "hydrants": [{"pos": [9.5, 1.0], "block": "Hidrant int"}],
+ "extinguishers": [{"pos": [9.5, 2.0], "block": "Stingător"}],
+ "detectors": [{"pos": [5.0, 5.0], "block": "Detector fum (simulat)"}],
+ "rooms": [{"name": "HOL RECEPTIE", "type": "HOL", "pos": [5.0, 3.0]}, {"name": "BIROU", "type": "BIROU", "pos": [2.0, 6.0]}],
+ "warnings": [],
+ "notes": ["Fișier de test, nu e un plan real."]
+}

@@ -1,6 +1,20 @@
-   .idea/
-   *.iml
-   out/
-   target/
-   build/
-   .gradle/
+.idea/
+*.iml
+out/
+target/
+build/
+.gradle/
+planuri/
+plans/
+*.dwg
+*.dxf
+*.exe
+*.msi
+.venv/
+__pycache__/
+data/
+# generat de tools/inspect_dxf.py (conține nume de persoane din planul cadastral)
+docs/dxf_report.md
+tools/previews/
+# configurări locale cu parole/porturi proprii
+**/application-local.properties

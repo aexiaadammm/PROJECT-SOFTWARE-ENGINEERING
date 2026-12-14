@@ -1,0 +1,31 @@
+sequenceDiagram
+    autonumber
+    actor A as Admin
+    participant UI as Frontend Admin
+    participant FC as FireController
+    participant FS as FireSimulationService
+    participant BD as BD (PostgreSQL)
+    participant WS as WebSocket (/topic/floor/id)
+    participant UO as Frontend Ocupant
+    participant RC as RouteController
+
+    A->>UI: „Pornește foc” în camera X
+    UI->>FC: POST /api/fire/start {floorId, roomId}
+    FC->>FS: start(etaj, cameră)
+    FS->>BD: salvează FireIncident
+    FC-->>UI: 200 OK (incidentId)
+    loop la fiecare 5 secunde
+        FS->>FS: extinde focul prin uși (fum → căldură → foc)
+        FS->>BD: salvează FireEvent-uri (detectoare simulate)
+        FS->>WS: publică starea camerelor
+        WS-->>UI: stare nouă
+        WS-->>UO: stare nouă
+        UO->>UO: colorează camerele
+        UO->>RC: GET /api/route (recalculare)
+        RC-->>UO: rută nouă care ocolește focul
+        UO-->>UO: alertă „Drum schimbat”
+    end
+    A->>UI: „Oprește” / „Resetează”
+    UI->>FC: POST /api/fire/stop
+    FC->>FS: stop()
+    FS->>BD: închide FireIncident
